@@ -258,7 +258,8 @@ def _resolve_installer(ctx: RepositoryContext, argv: list[str]) -> list[str] | N
 
 def _appended_text(old_text: str, old: dict[str, Any], sections: list[PlannedSection]) -> tuple[str, str | None]:
     separator = "" if not old_text or old_text.endswith("\n") else "\n"
-    addition = f"{separator}\n{APPEND_MARKER}\n" + "\n".join(s.text for s in sections)
+    gap = "\n" if old_text else ""
+    addition = f"{separator}{gap}{APPEND_MARKER}\n" + "\n".join(s.text for s in sections)
     new_text = old_text + addition
     try:
         new = loads_toml(new_text)
@@ -288,6 +289,10 @@ def _write_atomic(path: Path, old_bytes: bytes, new_bytes: bytes) -> str | None:
             os.fsync(out.fileno())
         if path.exists():
             shutil.copymode(path, temp)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            temp.chmod(0o666 & ~umask)
         if (path.read_bytes() if path.exists() else b"") != old_bytes:
             return "pyproject.toml changed while setup was running; nothing was written."
         os.replace(temp, path)
@@ -310,14 +315,14 @@ def apply_plan(
 
     Every check runs before the first write. 0 done, 1 declined, 2 refused or the installer failed.
     """
-    if plan.nothing_to_add:
-        print("Nothing left to add.")
-        return 0
     if plan.conflicts:
         reasons = "; ".join(
             (" / ".join(c["providers"]) + ": " if c["providers"] else "") + c["reason"] for c in plan.conflicts
         )
         return _refuse(f"the plan has conflicts, nothing was changed: {reasons}")
+    if plan.nothing_to_add:
+        print("Nothing left to add.")
+        return 0
     install = None
     if plan.install_argv:
         install = _resolve_installer(ctx, plan.install_argv)

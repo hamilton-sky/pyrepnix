@@ -125,6 +125,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "setup":
         select = [i.strip() for i in args.select.split(",") if i.strip()] if args.select else None
+        if select == []:
+            parser.error("--select needs at least one provider id")
         try:
             if args.apply_plan is not None:
                 setup_plan = load_saved_plan(ctx, config, args.apply_plan)

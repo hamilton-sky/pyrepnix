@@ -1,7 +1,7 @@
 # Add `setup --apply-plan <file>`: revalidate a saved plan before applying it
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 03
 Test first: yes
 Level: 3
@@ -44,6 +44,10 @@ prints passed
 **Shortcuts taken**: none.
 
 **For later tickets**: ticket 05 should document `--apply-plan` (README still lists it under Roadmap) and that a plan is only valid while the repository is unchanged.
+
+**Review fixes**: round 1 findings 1-4, all dealt with inside `Touches:`. (1) `_write_atomic` now chmods the temp file to `0o666 & ~umask` when the target is absent. (2) `apply_plan` checks conflicts before `nothing_to_add`, so conflicts exit 2. The text plan still prints both blocks: that is in `reporters.py`, outside Touches, left for the author/spec owner. (3) `--select ","` is now an argparse error (exit 2). (4) `_appended_text` skips the leading blank line when the file is new or empty. Tests for each are at the end of `tests/test_setup_apply_plan.py` (28 tests); with the src changes stashed 3 of them fail (the mode and blank-line test, the empty select test, the conflicts test). The finding on `setup --plan --yes` (ticket 02, minor) was not acted on: kept deliberately, the spec does not forbid it.
+
+**Proof (round 2)**: `python -m pytest tests/test_setup_apply_plan.py -q` printed `28 passed`; `python -m pytest -q` printed `112 passed`; `ruff check .`, `ruff format --check .`, `mypy` clean. Acceptance run: 104 passed, 1 failed (`test_happy_path.py::test_setup_happy_path_on_a_terminal` expects `Done.` in the apply output; it fails the same with my changes stashed, so it was already failing and is not ticket 04's).
 
 ## Review findings (round 1, checkpoint, story review of setup)
 

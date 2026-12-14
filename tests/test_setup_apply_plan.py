@@ -8,6 +8,9 @@ from pathlib import Path
 import pytest
 
 from pyrepnix.cli import main
+from pyrepnix.config.settings import load_config
+from pyrepnix.repository.detect import detect_repository
+from pyrepnix.setup import apply_plan, build_plan
 
 MARKER = "# Added by pyrepnix setup"
 BARE = """
@@ -235,3 +238,31 @@ def test_format_without_plan_is_still_an_argparse_error(uv_repo) -> None:
     with pytest.raises(SystemExit) as exit_info:
         setup(uv_repo, "--apply-plan", "x.json", "--format", "json")
     assert exit_info.value.code == 2
+
+
+def test_a_new_pyproject_gets_the_umask_mode_and_no_leading_blank_line(uv_repo) -> None:
+    install_fake(uv_repo)
+    (uv_repo.root / "pyproject.toml").unlink(missing_ok=True)
+    assert setup(uv_repo, "--select", "black", "--yes") == 0
+    created = uv_repo.root / "pyproject.toml"
+    assert stat.S_IMODE(created.stat().st_mode) != 0o600
+    assert stat.S_IMODE(created.stat().st_mode) & 0o044
+    assert created.read_text(encoding="utf-8").startswith(MARKER)
+
+
+def test_an_empty_select_is_an_argparse_error(uv_repo) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        setup(uv_repo, "--plan", "--select", ",")
+    assert exit_info.value.code == 2
+
+
+def test_conflicts_exit_2_even_when_there_is_nothing_to_add(uv_repo, capsys) -> None:
+    ctx = detect_repository(uv_repo.root)
+    config = load_config(uv_repo.root, ctx.pyproject)
+    plan = build_plan(ctx, config, None)
+    plan.packages, plan.sections = [], []
+    plan.conflicts = [{"providers": ["mypy", "pyright"], "reason": "both type checkers"}]
+    before = snapshot(uv_repo.root)
+    assert apply_plan(ctx, config, plan, yes=True, render=lambda _: "") == 2
+    assert snapshot(uv_repo.root) == before
+    assert "Nothing left to add." not in capsys.readouterr().out
