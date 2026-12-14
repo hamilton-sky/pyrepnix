@@ -170,10 +170,11 @@ def test_plan_text_and_no_file_changes(repo, capsys) -> None:
     assert snapshot(repo.root) == before
 
 
-def test_setup_without_plan_asks_for_plan(repo, capsys) -> None:
+def test_setup_without_plan_or_yes_off_a_terminal_asks_for_yes(repo, capsys) -> None:
+    repo.tool("python")
     code = main(["-C", str(repo.root), "setup"])
     assert code == 2
-    assert "--plan" in capsys.readouterr().err
+    assert "--yes" in capsys.readouterr().err
 
 
 def test_format_needs_plan(repo, capsys) -> None:

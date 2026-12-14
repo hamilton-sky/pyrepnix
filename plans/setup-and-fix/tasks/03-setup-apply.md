@@ -1,7 +1,7 @@
 # Apply the setup plan: confirm, append sections safely, run the installer
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 02
 Test first: yes
 Level: 3
@@ -41,3 +41,18 @@ prints passed
 
 ## Answer
 
+**Built**: `apply_plan(ctx, config, plan, *, yes, render)` in `src/pyrepnix/setup.py` (helpers `_resolve_installer`, `_appended_text`, `_write_atomic`); `--yes` and the apply path in `src/pyrepnix/cli.py` (`--yes` with `--plan` is a parser error); `tests/test_setup_apply.py` (19 tests, committed failing first as bf29128).
+Extra file: tests/test_setup.py - `test_setup_without_plan_asks_for_plan` pinned the old "needs --plan" branch; renamed to `..._off_a_terminal_asks_for_yes`, gives the repo a fake `python` so the installer resolves, and asserts exit 2 and `--yes`.
+
+**Proof**:
+- `python -m pytest tests/test_setup_apply.py -q` -> 19 passed.
+- `python -m pytest tests/test_setup_apply.py -q -k round_trip` -> 1 passed, 18 deselected.
+- `python -m pytest -q` -> 84 passed (left to the conductor's gate as the whole suite; run once here anyway).
+- `python -m pytest plans/setup-and-fix/acceptance/test_story_2_apply_a_setup_plan.py -q` -> 26 passed.
+- `ruff check .`, `ruff format --check .`, `mypy` clean; `python -m pyrepnix check` -> healthy, 0 findings.
+
+**Decisions**: Every check (nothing to add, conflicts, installer, symlink, read and parse, append validation) runs before the prompt, so a refusal never asks. The plan is printed before the prompt and with `--yes`. `render` is passed in by cli to avoid a setup <-> reporters import cycle. The whole appended file is parsed and compared with the old parse plus the added tables (`_appended_text`), not each section alone. The file is read and written as bytes (CRLF safe); the temp file is in the same folder, gets the old mode, is fsynced, and the old bytes are re-checked just before `os.replace`. A sections-only plan skips the installer; a packages-only plan skips the write. Manual steps (`plan.manual`, Hatch/no-venv `install_manual`) are printed on success. KeyboardInterrupt at the prompt exits 1 like EOF.
+
+**Shortcuts taken**: none. Known limit: the changed-while-running check is a re-read, not a lock, so a write between it and `os.replace` still wins.
+
+**For later tickets**: ticket 04 can call `apply_plan` after checking the saved plan's hashes (`plan.files`); it needs a `SetupPlan` rebuilt from JSON. Ticket 05: `--yes`, exit codes 0/1/2, and the `# Added by pyrepnix setup` marker are the user-visible behaviour.

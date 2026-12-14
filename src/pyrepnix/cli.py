@@ -16,7 +16,7 @@ from pyrepnix.fix import run_fix
 from pyrepnix.reporting import reporters
 from pyrepnix.reporting.terminal import Painter, use_color
 from pyrepnix.repository.detect import detect_repository
-from pyrepnix.setup import SetupError, build_plan
+from pyrepnix.setup import SetupError, apply_plan, build_plan
 
 EXIT_ERROR = 2
 
@@ -57,6 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--plan", action="store_true", help="print the setup plan without changing anything")
     setup.add_argument("--format", choices=("text", "json"), default=None, help="plan format (only with --plan)")
     setup.add_argument("--select", help="comma-separated provider ids to plan instead of the baseline")
+    setup.add_argument("--yes", action="store_true", help="apply the plan without asking")
 
     sub.add_parser("categories", help="list health categories")
     return parser
@@ -74,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "setup" and args.format is not None and not args.plan:
         parser.error("--format is only accepted with --plan")
+    if args.command == "setup" and args.yes and args.plan:
+        parser.error("--yes cannot be combined with --plan")
     if args.command == "categories":
         from pyrepnix.core.categories import CATEGORIES
 
@@ -118,15 +121,16 @@ def main(argv: list[str] | None = None) -> int:
         return fixed.exit_code
 
     if args.command == "setup":
-        if not args.plan:
-            print("pyrepnix: `setup` needs --plan for now.", file=sys.stderr)
-            return EXIT_ERROR
         select = [i.strip() for i in args.select.split(",") if i.strip()] if args.select else None
         try:
             setup_plan = build_plan(ctx, config, select)
         except SetupError as error:
             print(f"pyrepnix: {error}", file=sys.stderr)
             return EXIT_ERROR
+        if not args.plan:
+            return apply_plan(
+                ctx, config, setup_plan, yes=args.yes, render=lambda p: reporters.render_setup_plan(p, paint)
+            )
         if args.format == "json":
             _emit(reporters.render_json(setup_plan.to_dict()), None)
         else:

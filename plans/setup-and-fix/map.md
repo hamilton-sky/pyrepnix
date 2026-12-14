@@ -33,3 +33,4 @@ pyrepnix has two new commands. `pyrepnix setup` turns audit's baseline recommend
 - none
 01 — `fix` command built: Provider.fixer/fixer_ok, `run_fix` in fix.py, plan_tasks/run_check accept a collection of categories.
 02 — `setup --plan` built: `build_plan`/`SetupPlan` in setup.py, `loads_toml`, `render_setup_plan`; conflicts include pyproject parse errors and invalid appends.
+03 — `setup`/`--yes` applies: `apply_plan` validates everything before any write, atomic append of marked sections, then installer; exit 0/1/2.

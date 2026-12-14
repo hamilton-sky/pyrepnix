@@ -6,3 +6,4 @@ ticket number. Never edit or delete another line. Keep it short; a human prunes 
 
 - (01) Fake tools in `.venv/bin` count as installed for detect(); to test an inactive provider drop its dependency, its `[tool.*]` section and its fake. `ruff format` is needed on edited files (line length 120).
 - (02) `tests/conftest.py` repo has no lock file, so its env manager is `pip` with a venv; write `uv.lock` etc. to test other managers.
+- (03) A test fake installer must be written inside the test file and put in `.venv/bin`; pip repos need a fake `python` there (installer resolves only from `ctx.venv_bin`).

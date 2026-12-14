@@ -197,6 +197,7 @@ def test_a_section_that_changes_an_existing_value_exits_2(uv_repo, capsys) -> No
     ctx = detect_repository(uv_repo.root)
     config = load_config(uv_repo.root, ctx.pyproject)
     plan = build_plan(ctx, config, None)
+    plan.sections = [PlannedSection("mypy", "tool.mypy", "[tool.mypy]\n")]
     plan.conflicts = []
     before = snapshot(uv_repo.root)
     assert apply_plan(ctx, config, plan, yes=True, render=lambda _: "") == 2
