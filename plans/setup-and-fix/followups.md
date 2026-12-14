@@ -25,3 +25,8 @@ What the run left for later: minor findings of passing reviews, the findings a l
 ## story review (left for later)
 
 - 1. minor src/pyrepnix/setup.py (ticket 02, apply path from later tickets): the installer-failure message ends with a trailing space when no sections were added - drop the trailing space (no rule) (feature review)
+
+## feature review (left for later)
+
+- 1. minor src/pyrepnix/cli.py (ticket 02/03): `setup --yes --plan` is rejected with an argparse error, which spec.md does not ask for. Harmless; document it or drop the check. (no rule) (feature review)
+- 2. minor plans/setup-and-fix/learnings.md (ticket 04): the line beginning `(04) Acceptance ...` has no leading `- `, unlike the other entries, and is stale now that `Done.` is printed. (no rule) (feature review)
