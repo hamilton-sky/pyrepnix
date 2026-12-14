@@ -1,0 +1,191 @@
+"""Provider descriptors and the shared logic to detect and run them."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from pyrepnix.config.settings import Config
+from pyrepnix.core.models import Detection, Finding, Priority
+from pyrepnix.repository.detect import RepositoryContext
+from pyrepnix.runners.command import CommandResult
+
+USAGE_FILES = (
+    ".pre-commit-config.yaml",
+    "Makefile",
+    "tox.ini",
+    "noxfile.py",
+    "justfile",
+    "Justfile",
+    "pyproject.toml",
+    "setup.cfg",
+)
+MAX_USAGE_BYTES = 512 * 1024
+
+
+@dataclass
+class RunInput:
+    ctx: RepositoryContext
+    config: Config
+    command: list[str]
+    """The resolved base command for the provider's binary (may be prefixed with `uv run` etc.)."""
+    timeout: float
+    tmp: Path
+
+
+@dataclass
+class Outcome:
+    """What a provider run produced, before it becomes a HealthResult."""
+
+    findings: list[Finding] = field(default_factory=list)
+    error: str | None = None
+    warning: str | None = None
+    commands: list[CommandResult] = field(default_factory=list)
+
+
+Runner = Callable[[RunInput], Outcome]
+
+
+@dataclass(frozen=True)
+class Provider:
+    id: str
+    name: str
+    category: str
+    packages: tuple[str, ...]
+    binary: str | None
+    description: str
+    docs: str
+    run: Runner | None
+    """None means the provider is audit-only (its checks run inside another provider)."""
+    extra_categories: tuple[str, ...] = ()
+    tool_sections: tuple[str, ...] = ()
+    config_files: tuple[str, ...] = ()
+    ini_sections: tuple[tuple[str, str], ...] = ()
+    usage: str | None = None
+    """Regex that, found in pre-commit, Makefile, tox, nox, CI or pyproject, proves the tool is used."""
+    zero_config: bool = False
+    priority: Priority = "optional"
+    applies: Callable[[RepositoryContext], bool] = lambda ctx: ctx.is_python
+    configured_check: Callable[[RepositoryContext, Config], bool] | None = None
+    binary_only: bool = False
+    """True for tools that are not installed from PyPI (gitleaks, actionlint, ...)."""
+
+    @property
+    def categories(self) -> tuple[str, ...]:
+        return (self.category, *self.extra_categories)
+
+
+def _tool_section(ctx: RepositoryContext, dotted: str) -> bool:
+    node: object = ctx.tool
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return False
+        node = node[part]
+    return True
+
+
+def usage_text(ctx: RepositoryContext) -> str:
+    cached = getattr(ctx, "_usage_text", None)
+    if isinstance(cached, str):
+        return cached
+    chunks: list[str] = []
+    for rel in (*USAGE_FILES, *ctx.workflow_files):
+        if not ctx.has_file(rel):
+            continue
+        try:
+            chunks.append((ctx.root / rel).read_text(encoding="utf-8", errors="replace")[:MAX_USAGE_BYTES])
+        except OSError:
+            continue
+    # Drop comments so `"I",  # isort` in a ruff rule list does not count as running isort.
+    text = re.sub(r"(^|\s)#.*$", "", "\n".join(chunks), flags=re.MULTILINE)
+    ctx._usage_text = text  # type: ignore[attr-defined]
+    return text
+
+
+def detect(provider: Provider, ctx: RepositoryContext, config: Config) -> Detection:
+    evidence: list[str] = []
+    config_files: list[str] = []
+    declared = [pkg for pkg in provider.packages if ctx.declares(pkg)]
+    for pkg in declared:
+        evidence.append(f"{pkg} declared in {', '.join(ctx.dependencies[pkg.lower()][:2])}")
+    used = bool(provider.usage and re.search(provider.usage, usage_text(ctx), re.MULTILINE))
+    binary_path = ctx.find_binary(provider.binary) if provider.binary else None
+    in_project_env = bool(binary_path and ctx.venv_bin is not None and Path(binary_path).parent == ctx.venv_bin)
+    # A PyPI tool that merely happens to be on this machine's PATH is not part of the repository's
+    # tooling; count it only when the project uses it. Standalone binaries (gitleaks, actionlint)
+    # are never declared in Python metadata, so PATH is the only evidence for them.
+    counts = bool(binary_path) and (in_project_env or provider.binary_only or used)
+    if counts and not declared:
+        evidence.append(f"{provider.binary} found at {binary_path}")
+    builtin = provider.binary is None and not provider.packages
+    if builtin:
+        evidence.append("built into pyrepnix")
+    installed = bool(declared or counts or builtin)
+
+    for section in provider.tool_sections:
+        if _tool_section(ctx, section):
+            config_files.append(f"pyproject.toml [tool.{section}]")
+    for name in provider.config_files:
+        if ctx.has_file(name):
+            config_files.append(name)
+    for file, section in provider.ini_sections:
+        parser = ctx.setup_cfg if file == "setup.cfg" else ctx.tox_ini
+        if parser.has_section(section):
+            config_files.append(f"{file} [{section}]")
+    configured = bool(config_files)
+    if provider.configured_check is not None and provider.configured_check(ctx, config):
+        configured = True
+    if used:
+        evidence.append("used in project automation (pre-commit, Makefile, tox, nox or CI)")
+    if config_files:
+        evidence.append(f"configured in {', '.join(config_files)}")
+    disabled = provider.id in config.disabled_providers
+    active = (
+        installed
+        and not disabled
+        and provider.run is not None
+        and (configured or used or provider.zero_config)
+        and provider.applies(ctx)
+    )
+    if provider.run is None and installed and (configured or used or provider.zero_config) and provider.applies(ctx):
+        active = not disabled
+    if disabled:
+        evidence.append("disabled in pyrepnix configuration")
+    return Detection(
+        installed=installed, configured=configured or used, active=active, evidence=evidence, config_files=config_files
+    )
+
+
+RUNNERS = {
+    "uv": ["uv", "run", "--no-sync"],
+    "poetry": ["poetry", "run"],
+    "pdm": ["pdm", "run"],
+    "hatch": ["hatch", "run"],
+    "pipenv": ["pipenv", "run"],
+}
+
+
+def resolve_command(provider: Provider, ctx: RepositoryContext) -> list[str] | None:
+    """Find how to start the provider's tool without installing anything."""
+    if provider.binary is None:
+        return []
+    found = ctx.find_binary(provider.binary)
+    if found:
+        return [found]
+    if any(ctx.declares(pkg) for pkg in provider.packages):
+        prefix = RUNNERS.get(ctx.env_manager)
+        if prefix and ctx.find_binary(prefix[0]):
+            return [*prefix, provider.binary]
+    return None
+
+
+def install_hint(ctx: RepositoryContext, package: str) -> str:
+    return {
+        "uv": f"uv add --dev {package}",
+        "poetry": f"poetry add --group dev {package}",
+        "pdm": f"pdm add -dG dev {package}",
+        "pipenv": f"pipenv install --dev {package}",
+        "hatch": f"add {package} to a Hatch environment's dependencies",
+    }.get(ctx.env_manager, f"python -m pip install {package} (and add it to your dev requirements)")
