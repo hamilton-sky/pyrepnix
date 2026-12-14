@@ -38,3 +38,4 @@ pyrepnix has two new commands. `pyrepnix setup` turns audit's baseline recommend
 04 — review round 1 fixes: a new pyproject.toml gets the umask mode, conflicts are checked before nothing-to-add, an empty `--select` is a usage error.
 05 — README commands/workflow/security/roadmap and CHANGELOG document setup and fix.
 06 — the bar ran on pyrepnix itself: pytest, pyrepnix check and the round trip all exit 0.
+07 — `apply_plan` prints `Done.` at the end of a successful apply.

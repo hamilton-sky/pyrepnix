@@ -382,4 +382,5 @@ def apply_plan(
         print(f"Manual step: {plan.install_manual}")
     for item in plan.manual:
         print(f"Manual step: {item}")
+    print("Done.")
     return 0

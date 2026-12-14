@@ -1,7 +1,7 @@
 # Make the acceptance tests pass, round 1
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: —
 Test first: no
 Level: 2
@@ -51,3 +51,13 @@ If you are sure a test asks for something spec.md does not say, do not work arou
     1 failed, 104 passed in 4.10s
 
 ## Answer
+
+Built: `src/pyrepnix/setup.py` (`apply_plan` prints `Done.` before returning 0 on the success path).
+
+Proof: `python -m pytest plans/setup-and-fix/acceptance tests/test_setup_apply.py -q` printed `124 passed`. `pyrepnix check` printed `Result: healthy - 0 findings`, exit 0.
+
+Decisions: `Done.` prints after the manual steps, so it also appears on the manual-install path; spec line 68 only shows the uv path, and it ends the run either way. Refusal, declined and nothing-to-add paths are unchanged.
+
+Shortcuts taken: none.
+
+For later tickets: none.
