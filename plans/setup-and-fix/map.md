@@ -36,3 +36,4 @@ pyrepnix has two new commands. `pyrepnix setup` turns audit's baseline recommend
 03 — `setup`/`--yes` applies: `apply_plan` validates everything before any write, atomic append of marked sections, then installer; exit 0/1/2.
 04 — `setup --apply-plan FILE`: `load_saved_plan` validates the file, hashes allowed files, recomputes with `build_plan` and requires equal `to_dict()`; only the recomputed plan reaches `apply_plan`.
 04 — review round 1 fixes: a new pyproject.toml gets the umask mode, conflicts are checked before nothing-to-add, an empty `--select` is a usage error.
+05 — README commands/workflow/security/roadmap and CHANGELOG document setup and fix.

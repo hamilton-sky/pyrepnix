@@ -1,7 +1,7 @@
 # Document `setup` and `fix` in the README and CHANGELOG
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 01, 04
 Test first: no
 Level: 1
@@ -42,3 +42,12 @@ exit 0
 
 ## Answer
 
+**Built**: `README.md` (commands table rows, workflow, exit codes note, security section, roadmap), `CHANGELOG.md` (two lines).
+
+**Proof**: the five `check` greps each exited 0 (run just now); Roadmap now lists only monorepo/`--changed`; the security section names `setup`. `setup --help` and `fix --help` confirmed every flag named.
+
+**Decisions**: added a short `setup`/`fix` exit-code paragraph under "### Exit codes" to match spec.md; workflow diagram became `audit → setup → check → fix`.
+
+**Shortcuts taken**: none
+
+**For later tickets**: none

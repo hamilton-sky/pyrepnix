@@ -24,12 +24,12 @@ Until the first PyPI release, install from GitHub with `pipx install git+https:/
 ## The workflow
 
 ```text
-audit → add what you want → check
+audit → setup → check → fix
 ```
 
 1. **Audit** the repository without modifying it. pyrepnix reads `pyproject.toml` (PEP 621, PEP 735 dependency groups, Poetry, uv, PDM, Hatch), `requirements*.txt`, `setup.cfg`, `tox.ini`, lock files, pre-commit, Makefile, nox, and GitHub Actions workflows to see which tools are installed, configured, and used.
-2. **Add** the recommendations that fit. Each one comes with a priority (baseline, optional, advanced), a reason, and the install command for your environment manager (`uv add --dev …`, `poetry add --group dev …`, and so on).
-3. **Check** all active providers with one command, in parallel, with timeouts.
+2. **Set up** the recommendations that fit. `pyrepnix setup --plan` previews the dev packages, the install command for your environment manager (`uv add --dev …`, `poetry add --group dev …`, and so on) and the empty `[tool.X]` sections it would add. `pyrepnix setup` applies that plan after you confirm.
+3. **Check** all active providers with one command, in parallel, with timeouts. Then run `pyrepnix fix` to run the auto-fixers of the active providers (such as `ruff --fix`) and re-check.
 
 A tool counts as **active** only when the project has it (declared as a dependency, in the project's virtual environment, or a standalone binary such as gitleaks) **and** it is configured, used in the project's automation, or works with zero configuration. A linter that merely happens to be installed on your machine does not count as coverage.
 
@@ -45,11 +45,17 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix check --only-new --output <file>` | Show only findings that are not in the baseline, written to a file. | Optional file |
 | `pyrepnix check --write-baseline` | Record reviewed current findings so CI fails only on new ones. | Yes |
 | `pyrepnix check --prune-baseline` | Remove resolved findings from the baseline without absorbing new ones. | Yes |
+| `pyrepnix setup --plan [--format json] [--select ids]` | Preview the packages, install command, and `[tool.X]` sections to add. `--select` plans the listed provider ids instead of the baseline. | No |
+| `pyrepnix setup [--yes]` | Show the plan, ask `Apply this plan? [y/N]`, append the sections to `pyproject.toml`, and run the install command. Off a terminal it needs `--yes`. | Yes |
+| `pyrepnix setup --apply-plan <file> [--yes]` | Apply a plan saved with `setup --plan --format json`, only if the repository still matches it. | Yes |
+| `pyrepnix fix [category] [--no-check]` | Run the active providers' auto-fixers, then re-check the fixed categories. | Yes |
 | `pyrepnix categories` | List the health categories. | No |
 
 Use `-C <path>` to point at another repository.
 
 ### Exit codes
+
+`setup` and `fix` use the same codes. `setup` exits `0` when it applied the plan or had nothing to add, `1` when you declined, and `2` when it refused or failed (an unknown provider id, a plan with conflicts, a saved plan that no longer matches, a failing install, or no `--yes` when input is not a terminal). `fix` exits with the exit code of its re-check, `0` with `--no-check`, and `2` when a fixer failed.
 
 - `0`: all checks passed at the configured severity threshold.
 - `1`: one or more new findings reached the threshold.
@@ -132,7 +138,7 @@ Or upload `pyrepnix check --format sarif --output pyrepnix.sarif` to GitHub code
 
 ## Security and trust
 
-pyrepnix itself makes no network calls and installs nothing. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest runs your tests, and coverage runs them again. Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
+pyrepnix itself makes no network calls and installs nothing unless you run `pyrepnix setup`. `setup` asks first (or needs `--yes`), only appends to `pyproject.toml` (existing bytes and `[tool.X]` sections are never rewritten), and recomputes a saved plan before applying it, so the commands run never come from the plan file. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest runs your tests, and coverage runs them again. Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
 
 ## Development
 
@@ -146,8 +152,6 @@ uv run pyrepnix check      # pyrepnix checks itself
 
 ## Roadmap
 
-- `pyrepnix setup` with a previewed, revalidated plan (`--plan --format json`, `--apply-plan`), like RepNix's.
-- `pyrepnix fix` (ruff `--fix`, formatters) followed by a re-check.
 - Monorepo and workspace scopes (uv workspaces), and `--changed` to check only what changed.
 
 ## Credits
