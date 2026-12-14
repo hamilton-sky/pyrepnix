@@ -31,3 +31,4 @@ pyrepnix has two new commands. `pyrepnix setup` turns audit's baseline recommend
 ## Open questions
 
 - none
+01 — `fix` command built: Provider.fixer/fixer_ok, `run_fix` in fix.py, plan_tasks/run_check accept a collection of categories.

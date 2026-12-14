@@ -12,6 +12,7 @@ from pyrepnix.check import run_check
 from pyrepnix.config.baseline import BaselineError, write_baseline
 from pyrepnix.config.settings import ConfigError, load_config
 from pyrepnix.core.categories import CATEGORY_IDS
+from pyrepnix.fix import run_fix
 from pyrepnix.reporting import reporters
 from pyrepnix.reporting.terminal import Painter, use_color
 from pyrepnix.repository.detect import detect_repository
@@ -46,6 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--write-baseline", action="store_true", help="record current findings as reviewed debt")
     group.add_argument("--prune-baseline", action="store_true", help="drop resolved findings from the baseline")
     group.add_argument("--no-baseline", action="store_true", help="ignore the baseline for this run")
+
+    fix = sub.add_parser("fix", help="run the fixers of the active tools, then re-check what they touched")
+    fix.add_argument("category", nargs="?", choices=CATEGORY_IDS, metavar="category", help="fix only this category")
+    fix.add_argument("--no-check", action="store_true", help="skip the re-check after fixing")
 
     sub.add_parser("categories", help="list health categories")
     return parser
@@ -92,6 +97,17 @@ def main(argv: list[str] | None = None) -> int:
     if not ctx.is_python:
         print("pyrepnix: no Python project found here (no pyproject.toml, setup.py, or .py files).", file=sys.stderr)
         return EXIT_ERROR
+    if args.command == "fix":
+        fixed = run_fix(ctx, config, args.category, check=not args.no_check)
+        if not fixed.fixers:
+            print("Nothing to fix.")
+            return 0
+        for fixer in fixed.fixers:
+            print(("ok  " if fixer.ok else "FAIL") + " " + fixer.message)
+        if fixed.check is not None:
+            _emit(reporters.render_check(fixed.check, paint), None)
+        return fixed.exit_code
+
     try:
         run = run_check(ctx, config, only=args.category, use_baseline=not (args.no_baseline or args.write_baseline))
     except BaselineError as error:

@@ -71,6 +71,10 @@ class Provider:
     configured_check: Callable[[RepositoryContext, Config], bool] | None = None
     binary_only: bool = False
     """True for tools that are not installed from PyPI (gitleaks, actionlint, ...)."""
+    fixer: tuple[str, ...] = ()
+    """Arguments appended to the resolved command to fix problems in place (`pyrepnix fix`)."""
+    fixer_ok: tuple[int, ...] = (0,)
+    """Exit codes that mean the fixer ran."""
 
     @property
     def categories(self) -> tuple[str, ...]:

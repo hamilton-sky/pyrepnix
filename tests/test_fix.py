@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import stat
 import sys
-from pathlib import Path
 
 from pyrepnix.cli import main
 
@@ -111,9 +110,8 @@ def test_recheck_runs_after_the_fixers_and_only_for_their_categories(repo, capsy
 
 
 def test_inactive_providers_are_not_run(repo, capsys) -> None:
-    repo.write("pyproject.toml", PYPROJECT.replace('"isort", "black", "codespell"', ""))
-    for name in ("ruff", "isort", "black", "codespell"):
-        fake(repo, name)
+    repo.write("pyproject.toml", PYPROJECT.split("[tool.isort]")[0].replace('"isort", "black", "codespell"', ""))
+    fake(repo, "ruff")
     code, out = run(repo, capsys, "fix", "--no-check")
     assert code == 0, out
     assert fixer_calls(repo) == [("ruff", ["check", "--fix", "."]), ("ruff", ["format", "."])]

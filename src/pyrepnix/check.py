@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -77,8 +78,14 @@ class Task:
     unavailable: str | None = None
 
 
-def plan_tasks(ctx: RepositoryContext, config: Config, only: str | None = None) -> tuple[list[Task], list[str]]:
-    """Choose what to run. Returns the tasks and the required categories with no active provider."""
+def plan_tasks(
+    ctx: RepositoryContext, config: Config, only: str | Collection[str] | None = None
+) -> tuple[list[Task], list[str]]:
+    """Choose what to run. Returns the tasks and the required categories with no active provider.
+
+    `only` is one category, several, or None for all. An empty collection selects nothing.
+    """
+    wanted: frozenset[str] | None = None if only is None else frozenset([only] if isinstance(only, str) else only)
     tasks: list[Task] = []
     covered: set[str] = set()
     for provider in PROVIDERS:
@@ -90,7 +97,7 @@ def plan_tasks(ctx: RepositoryContext, config: Config, only: str | None = None) 
             continue  # audit-only: runs as part of another provider (e.g. Hypothesis inside pytest)
         if config.mode(provider.category) == "off":
             continue
-        if only and only not in provider.categories:
+        if wanted is not None and wanted.isdisjoint(provider.categories):
             continue
         command = resolve_command(provider, ctx)
         unavailable = None
@@ -102,11 +109,13 @@ def plan_tasks(ctx: RepositoryContext, config: Config, only: str | None = None) 
             )
         tasks.append(Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable))
     for custom in config.custom_checks:
-        if config.mode(custom.category) == "off" or (only and only != custom.category):
+        if config.mode(custom.category) == "off" or (wanted is not None and custom.category not in wanted):
             continue
         covered.add(custom.category)
         tasks.append(Task(custom.id, custom.name, custom.category, custom=custom))
-    missing = [c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (not only or only == c)]
+    missing = [
+        c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (wanted is None or c in wanted)
+    ]
     return tasks, missing
 
 
@@ -161,7 +170,12 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> H
     return HealthResult(task.id, task.name, task.category, status, outcome.findings, duration, outcome.warning, command)  # type: ignore[arg-type]
 
 
-def run_check(ctx: RepositoryContext, config: Config, only: str | None = None, use_baseline: bool = True) -> HealthRun:
+def run_check(
+    ctx: RepositoryContext,
+    config: Config,
+    only: str | Collection[str] | None = None,
+    use_baseline: bool = True,
+) -> HealthRun:
     tasks, missing = plan_tasks(ctx, config, only)
     with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp, ThreadPoolExecutor(max_workers=config.jobs) as pool:
         results = list(pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks))

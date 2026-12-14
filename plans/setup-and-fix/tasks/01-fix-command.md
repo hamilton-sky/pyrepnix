@@ -1,7 +1,7 @@
 # Add `pyrepnix fix`: run active fixers, then re-check the fixed categories
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: —
 Test first: yes
 Level: 3
@@ -45,3 +45,16 @@ prints passed
 
 ## Answer
 
+**Built**: `Provider.fixer`/`fixer_ok` (base.py) set on ruff, ruff-format, black, isort, codespell (catalog.py); `plan_tasks`/`run_check` take `str | Collection[str] | None` (check.py); new `src/pyrepnix/fix.py` (`run_fix`, `FIX_ORDER`); `fix [category] [--no-check]` in cli.py; `tests/test_fix.py` (11 tests, own argv-logging fakes). Test-only commit 8e8e8ad came first and failed (`invalid choice: 'fix'`).
+
+**Proof**:
+- `python -m pytest tests/test_fix.py -q` printed `11 passed`.
+- `python -m pyrepnix fix --help` printed `--no-check  skip the re-check after fixing`.
+- `python -m pytest -q` printed `45 passed`.
+- Also: acceptance story 4 `24 passed`; `ruff check .`, `ruff format --check .`, `mypy` clean; `python -m pyrepnix check` healthy.
+
+**Decisions**: `only` is normalised once to a frozenset; `None` means all, an empty collection selects nothing (so an empty set never silently runs everything). `fix` runs the re-check only when at least one fixer ran; no fixer (or none for the category) prints `Nothing to fix.` and exits 0. A fixer that does not resolve, cannot start, times out or exits outside `fixer_ok` is printed as a `FAIL` line, the remaining fixers and the re-check still run, and the exit code is 2. The re-check scope is the set of categories of the fixers that ran.
+
+**Shortcuts taken**: none.
+
+**For later tickets**: `run_fix` lives in `src/pyrepnix/fix.py` and the CLI prints `ok`/`FAIL` lines before the check report. README/CHANGELOG still lack `fix` (ticket 05). In `tests/test_fix.py`, `fake()` writes an argv-logging tool; the `repo` fixture counts a binary in `.venv/bin` as installed, so to make a provider inactive remove both its declaration and its tool section.
