@@ -1,7 +1,7 @@
 # Run the bar end to end
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 01, 02, 03, 04, 05
 Test first: no
 Level: 1
@@ -35,3 +35,12 @@ prints 1 passed
 
 ## Answer
 
+
+- **Built**: nothing; this ticket only runs the bar.
+- **Proof**:
+  - `python -m pytest` exit 0 (112 passed in 2.41s).
+  - `pyrepnix check` exit 0, printed `Result: healthy - 0 findings`.
+  - `python -m pytest tests/test_setup_apply.py -q -k round_trip` exit 0, printed `1 passed, 18 deselected`.
+- **Decisions**: none.
+- **Shortcuts taken**: none.
+- **For later tickets**: none.
