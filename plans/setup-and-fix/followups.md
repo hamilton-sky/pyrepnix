@@ -21,3 +21,7 @@ What the run left for later: minor findings of passing reviews, the findings a l
 
 - 1. minor src/pyrepnix/setup.py _write_atomic: os.umask(0) then restore changes the process umask for a moment, which is racy if another thread creates files. Harmless for a single-threaded CLI. Read the umask once at startup or avoid it if threads are added. (no rule) (pair review)
 - 2. minor src/pyrepnix/setup.py load_saved_plan: path.read_text has no size cap, and a FIFO or huge file given as FILE would block or use memory. The path is typed by the user, so this is not a trust boundary. (no rule) (pair review)
+
+## story review (left for later)
+
+- 1. minor src/pyrepnix/setup.py (ticket 02, apply path from later tickets): the installer-failure message ends with a trailing space when no sections were added - drop the trailing space (no rule) (feature review)
