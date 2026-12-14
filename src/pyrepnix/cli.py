@@ -16,7 +16,7 @@ from pyrepnix.fix import run_fix
 from pyrepnix.reporting import reporters
 from pyrepnix.reporting.terminal import Painter, use_color
 from pyrepnix.repository.detect import detect_repository
-from pyrepnix.setup import SetupError, apply_plan, build_plan
+from pyrepnix.setup import SetupError, apply_plan, build_plan, load_saved_plan
 
 EXIT_ERROR = 2
 
@@ -57,6 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--plan", action="store_true", help="print the setup plan without changing anything")
     setup.add_argument("--format", choices=("text", "json"), default=None, help="plan format (only with --plan)")
     setup.add_argument("--select", help="comma-separated provider ids to plan instead of the baseline")
+    setup.add_argument("--apply-plan", type=Path, metavar="FILE", help="apply a plan saved with --plan --format json")
     setup.add_argument("--yes", action="store_true", help="apply the plan without asking")
 
     sub.add_parser("categories", help="list health categories")
@@ -77,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--format is only accepted with --plan")
     if args.command == "setup" and args.yes and args.plan:
         parser.error("--yes cannot be combined with --plan")
+    if args.command == "setup" and args.apply_plan is not None and (args.plan or args.select):
+        parser.error("--apply-plan cannot be combined with --plan or --select")
     if args.command == "categories":
         from pyrepnix.core.categories import CATEGORIES
 
@@ -123,7 +126,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "setup":
         select = [i.strip() for i in args.select.split(",") if i.strip()] if args.select else None
         try:
-            setup_plan = build_plan(ctx, config, select)
+            if args.apply_plan is not None:
+                setup_plan = load_saved_plan(ctx, config, args.apply_plan)
+            else:
+                setup_plan = build_plan(ctx, config, select)
         except SetupError as error:
             print(f"pyrepnix: {error}", file=sys.stderr)
             return EXIT_ERROR

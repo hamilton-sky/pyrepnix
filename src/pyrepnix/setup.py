@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -198,6 +199,42 @@ def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None)
     for name in ENV_FILES:
         if name in ctx.files:
             plan.files[name] = _sha256(ctx, name)
+    return plan
+
+
+def load_saved_plan(ctx: RepositoryContext, config: Config, path: Path) -> SetupPlan:
+    """Read a saved plan as untrusted data and return the plan recomputed from the repository.
+
+    Nothing from the file is executed or written: only its `select` and the recorded file hashes are used.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise SetupError(f"cannot read the saved plan {path}: {error}") from error
+    if not isinstance(data, dict) or data.get("kind") != "pyrepnix-setup-plan":
+        raise SetupError(f"{path} is not a pyrepnix setup plan.")
+    version = data.get("schemaVersion")
+    if isinstance(version, bool) or version != 1:
+        raise SetupError(f"the saved plan has an unsupported schemaVersion ({version!r}); expected 1.")
+    if data.get("root") != str(ctx.root):
+        raise SetupError(f"the saved plan was made for another repository ({data.get('root')!r}), not {ctx.root}.")
+    select = data.get("select")
+    if select is not None and not (isinstance(select, list) and all(isinstance(i, str) for i in select)):
+        raise SetupError("the saved plan's select must be null or a list of provider ids.")
+    saved_files = data.get("files")
+    allowed = ("pyproject.toml", *ENV_FILES)
+    if (
+        not isinstance(saved_files, dict)
+        or "pyproject.toml" not in saved_files
+        or any(k not in allowed or not (v is None or isinstance(v, str)) for k, v in saved_files.items())
+    ):
+        raise SetupError("the saved plan's files entry is not a mapping of the expected file names to hashes.")
+    for name in allowed:
+        if _sha256(ctx, name) != saved_files.get(name):
+            raise SetupError(f"{name} changed since the plan was saved; make a new plan.")
+    plan = build_plan(ctx, config, select)
+    if plan.to_dict() != data:
+        raise SetupError("the repository changed since the plan was saved, or the file was edited; make a new plan.")
     return plan
 
 

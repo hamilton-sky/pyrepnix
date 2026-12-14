@@ -1,7 +1,7 @@
 # Add `setup --apply-plan <file>`: revalidate a saved plan before applying it
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 03
 Test first: yes
 Level: 3
@@ -35,3 +35,12 @@ prints passed
 
 ## Answer
 
+**Built**: `load_saved_plan(ctx, config, path)` in `src/pyrepnix/setup.py` (new, not in ticket 02); `--apply-plan FILE` in `src/pyrepnix/cli.py`; `tests/test_setup_apply_plan.py` (25 tests).
+
+**Proof**: `python -m pytest tests/test_setup_apply_plan.py -q` printed `25 passed`. `python -m pytest -q` printed `109 passed`. Acceptance `test_story_3_apply_a_saved_plan.py` printed `17 passed`. `ruff check .`, `ruff format --check .` and `mypy` are clean. The test-only commit failed 22 of 25 before the code existed.
+
+**Decisions**: The file is read only for validation and `select`. The plan applied is the one recomputed by `build_plan`, so no argv or section text from the file is ever used. `files` keys are limited to `pyproject.toml` and ENV_FILES before hashing, so a key like `../x` cannot read outside the root. The hash check runs over every allowed name, so a file that appeared or vanished is named. `select` must be null or a list of strings (TypeError avoided). `--apply-plan` with `--plan` or `--select` is a parser error, `--format` without `--plan` stays one. A loader error exits 2 through the existing SetupError path.
+
+**Shortcuts taken**: none.
+
+**For later tickets**: ticket 05 should document `--apply-plan` (README still lists it under Roadmap) and that a plan is only valid while the repository is unchanged.
