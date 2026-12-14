@@ -1,0 +1,259 @@
+"""Human and machine-readable output for audit and check."""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+
+from pyrepnix.audit import AuditReport
+from pyrepnix.check import HealthRun
+from pyrepnix.core.categories import category_label
+from pyrepnix.core.models import Finding, HealthResult
+from pyrepnix.reporting.terminal import Painter
+
+COVERAGE_MARK = {
+    "covered": ("✔", "green"),
+    "partial": ("◐", "yellow"),
+    "missing": ("✘", "red"),
+    "not-applicable": ("·", "dim"),
+    "off": ("○", "dim"),
+}
+STATUS_MARK = {
+    "pass": ("✔", "green"),
+    "warn": ("!", "yellow"),
+    "fail": ("✘", "red"),
+    "error": ("✘", "red"),
+    "skipped": ("·", "dim"),
+}
+
+
+# --- audit -----------------------------------------------------------------------------------
+
+
+def render_audit(report: AuditReport, paint: Painter, details: bool = False) -> str:
+    ctx = report.ctx
+    lines = [
+        paint("pyrepnix audit", "bold") + paint(f"  {ctx.root}", "dim"),
+        f"Environment: {ctx.env_manager} ({ctx.env_manager_evidence})",
+        f"Roles: {', '.join(ctx.roles)}"
+        + (f"   Frameworks: {', '.join(ctx.frameworks)}" if ctx.frameworks else "")
+        + f"   Python files: {len(ctx.source_files)} source, {len(ctx.test_files)} test"
+        + ("   CI: GitHub Actions" if ctx.has_ci else ""),
+    ]
+    for diagnostic in ctx.diagnostics:
+        lines.append(paint(f"warning: {diagnostic}", "yellow"))
+    lines.append("")
+    for cat in report.categories:
+        if cat.coverage == "not-applicable" and not details:
+            continue
+        mark, color = COVERAGE_MARK[cat.coverage]
+        active = [s.provider.name for s in cat.providers if s.detection.active]
+        label = f"{category_label(cat.category):<26}"
+        suffix = ", ".join(active) if active else cat.coverage.replace("-", " ")
+        required = paint(" (required)", "bold") if cat.mode == "required" else ""
+        lines.append(f"  {paint(mark, color)} {label}{paint(suffix, color if not active else 'dim')}{required}")
+        if details:
+            for status in cat.providers:
+                lines.append(paint(f"      {status.provider.name}: {status.state}", "dim"))
+                for item in status.detection.evidence:
+                    lines.append(paint(f"        - {item}", "dim"))
+    recs = report.recommendations
+    if recs:
+        lines += ["", paint("Recommended next steps", "bold")]
+        for rec in recs:
+            lines.append(f"  [{rec.priority}] {category_label(rec.category)}: {rec.provider}. {rec.reason}")
+            for step in rec.install:
+                lines.append(paint(f"      {step}", "cyan"))
+    else:
+        lines += ["", paint("Every applicable category is covered.", "green")]
+    if report.missing_required:
+        lines += [
+            "",
+            paint("Required categories without an active provider: " + ", ".join(report.missing_required), "red"),
+        ]
+    lines += ["", paint("Run `pyrepnix check` to run the active checks.", "dim")]
+    return "\n".join(lines)
+
+
+def render_audit_markdown(report: AuditReport) -> str:
+    lines = ["# pyrepnix audit", "", "| Category | Coverage | Active providers |", "| --- | --- | --- |"]
+    for cat in report.categories:
+        if cat.coverage == "not-applicable":
+            continue
+        active = ", ".join(s.provider.name for s in cat.providers if s.detection.active) or "—"
+        lines.append(f"| {category_label(cat.category)} | {cat.coverage} | {active} |")
+    if report.recommendations:
+        lines += ["", "## Recommendations", ""]
+        for rec in report.recommendations:
+            install = f" (`{rec.install[0]}`)" if rec.install else ""
+            lines.append(
+                f"- **{category_label(rec.category)}** [{rec.priority}]: {rec.provider}{install}. {rec.reason}"
+            )
+    return "\n".join(lines) + "\n"
+
+
+# --- check -----------------------------------------------------------------------------------
+
+
+def _location(f: Finding) -> str:
+    if not f.file:
+        return ""
+    return f.file + (f":{f.line}" if f.line else "") + (f":{f.column}" if f.line and f.column else "")
+
+
+def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new: bool = False) -> str:
+    lines = [paint("pyrepnix check", "bold") + paint(f"  {run.ctx.root}", "dim"), ""]
+    if not run.results and not run.missing_required:
+        lines.append(paint("No applicable health checks ran. Run `pyrepnix audit` to see what is missing.", "yellow"))
+    by_category: dict[str, list[HealthResult]] = defaultdict(list)
+    for result in run.results:
+        by_category[result.category].append(result)
+    for category, results in by_category.items():
+        lines.append(paint(category_label(category), "bold"))
+        for result in results:
+            mark, color = STATUS_MARK[result.status]
+            findings = [f for f in result.findings if not only_new or f.baseline_state == "new"]
+            count = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}" if findings else result.status
+            if result.status == "error":
+                count = "could not run"
+            timing = paint(f" {result.duration_ms / 1000:.1f}s", "dim") if result.duration_ms else ""
+            lines.append(f"  {paint(mark, color)} {result.name:<22}{count}{timing}")
+            if result.message and (details or result.status == "error"):
+                for msg_line in result.message.splitlines()[: 20 if details else 4]:
+                    lines.append(paint(f"      {msg_line}", "yellow" if result.status != "error" else "red"))
+            if details:
+                for finding in findings[:200]:
+                    sev_color = {"error": "red", "warning": "yellow", "info": "blue"}[finding.severity]
+                    loc = _location(finding)
+                    state = paint(" (baseline)", "dim") if finding.baseline_state == "existing" else ""
+                    first, *rest = finding.message.splitlines() or [""]
+                    lines.append(f"      {paint(finding.severity, sev_color)} {loc + ' ' if loc else ''}{first}{state}")
+                    for extra in rest[:12]:
+                        lines.append(paint(f"          {extra}", "dim"))
+                    if finding.remediation:
+                        lines.append(paint(f"          → {finding.remediation}", "dim"))
+                if len(findings) > 200:
+                    lines.append(paint(f"      … {len(findings) - 200} more (use --format json)", "dim"))
+        lines.append("")
+    for category in run.missing_required:
+        lines.append(
+            paint(f"✘ {category_label(category)} is required but has no active provider. Run `pyrepnix audit`.", "red")
+        )
+    total = len(run.findings)
+    summary = f"{total} finding{'s' if total != 1 else ''}"
+    if run.baseline_used:
+        summary += f" ({run.new_findings} new, {run.existing_findings} in baseline, {run.resolved_findings} resolved)"
+    if run.errors:
+        summary += f", {run.errors} check error{'s' if run.errors != 1 else ''}"
+    color = {"healthy": "green", "findings": "yellow", "error": "red"}[run.status]
+    lines.append(paint(f"Result: {run.status} — {summary}", "bold", color))
+    if not details and run.findings:
+        lines.append(paint("Run `pyrepnix check --details` for locations and remediation.", "dim"))
+    return "\n".join(lines)
+
+
+def render_json(data: object) -> str:
+    return json.dumps(data, indent=2, ensure_ascii=False)
+
+
+def _rule_id(f: Finding) -> str:
+    return f.rule_id or f"{f.provider}/{f.type}"
+
+
+def render_sarif(run: HealthRun) -> str:
+    from pyrepnix import __version__
+
+    findings = run.findings
+    rules: dict[str, dict[str, object]] = {}
+    for f in findings:
+        rule: dict[str, object] = {
+            "id": _rule_id(f),
+            "name": f.title or f.type,
+            "shortDescription": {"text": f.title or f.type},
+        }
+        if f.documentation_url:
+            rule["helpUri"] = f.documentation_url
+        rules.setdefault(_rule_id(f), rule)
+    results = []
+    for f in findings:
+        item: dict[str, object] = {
+            "ruleId": _rule_id(f),
+            "level": {"error": "error", "warning": "warning"}.get(f.severity, "note"),
+            "message": {"text": f.message},
+            "baselineState": "unchanged" if f.baseline_state == "existing" else "new",
+            "partialFingerprints": {"pyrepnixFingerprint": f.fingerprint},
+        }
+        if f.file:
+            physical: dict[str, object] = {"artifactLocation": {"uri": f.file}}
+            if f.line:
+                region: dict[str, int] = {"startLine": f.line}
+                if f.column:
+                    region["startColumn"] = f.column
+                physical["region"] = region
+            item["locations"] = [{"physicalLocation": physical}]
+        results.append(item)
+    sarif = {
+        "version": "2.1.0",
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "pyrepnix",
+                        "version": __version__,
+                        "informationUri": "https://github.com/hamilton-sky/pyrepnix",
+                        "rules": list(rules.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif, indent=2, ensure_ascii=False)
+
+
+def _escape_data(value: str) -> str:
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _escape_prop(value: str) -> str:
+    return _escape_data(value).replace(":", "%3A").replace(",", "%2C")
+
+
+def render_github(run: HealthRun) -> str:
+    lines = []
+    for result in run.results:
+        if result.status == "error":
+            title = _escape_prop(f"{result.name} ({result.category})")
+            lines.append(
+                f"::error title={title}::{_escape_data(result.message or result.name + ' could not complete.')}"
+            )
+        for f in result.findings:
+            level = "error" if f.severity == "error" else "warning" if f.severity == "warning" else "notice"
+            props = [("file", f.file), ("line", f.line), ("col", f.column), ("title", f"{f.provider} ({f.category})")]
+            text = ",".join(f"{k}={_escape_prop(str(v))}" for k, v in props if v not in (None, ""))
+            lines.append(f"::{level} {text}::{_escape_data(f.message)}")
+    return "\n".join(lines)
+
+
+def _cell(value: str) -> str:
+    return value.replace("|", "\\|").replace("\n", " ")
+
+
+def render_markdown(run: HealthRun, only_new: bool = False) -> str:
+    """A compact report that is easy to paste into an issue or hand to an AI assistant."""
+    lines = [f"# pyrepnix check: {run.status}", ""]
+    lines += ["| Category | Provider | Status | Findings |", "| --- | --- | --- | --- |"]
+    for r in run.results:
+        lines.append(f"| {category_label(r.category)} | {r.name} | {r.status} | {len(r.findings)} |")
+    for r in run.results:
+        findings = [f for f in r.findings if not only_new or f.baseline_state == "new"]
+        if not findings and r.status != "error":
+            continue
+        lines += ["", f"## {r.name} ({category_label(r.category)})", ""]
+        if r.status == "error":
+            lines.append(f"Check error: {_cell(r.message or '')}")
+        for f in findings[:200]:
+            loc = _location(f)
+            lines.append(f"- **{f.severity}** {'`' + loc + '` ' if loc else ''}{_cell(f.message)}")
+    return "\n".join(lines) + "\n"

@@ -1,0 +1,108 @@
+"""Plain data types shared across pyrepnix."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal
+
+Severity = Literal["info", "warning", "error"]
+Status = Literal["pass", "warn", "fail", "error", "skipped"]
+Priority = Literal["baseline", "optional", "advanced"]
+Coverage = Literal["covered", "partial", "missing", "not-applicable", "off"]
+
+SEVERITY_ORDER: dict[str, int] = {"info": 0, "warning": 1, "error": 2}
+
+
+def severity_at_least(severity: str, threshold: str) -> bool:
+    return SEVERITY_ORDER[severity] >= SEVERITY_ORDER[threshold]
+
+
+@dataclass
+class Finding:
+    provider: str
+    category: str
+    type: str
+    severity: Severity
+    message: str
+    rule_id: str | None = None
+    title: str | None = None
+    file: str | None = None
+    line: int | None = None
+    column: int | None = None
+    scope: str | None = None
+    remediation: str | None = None
+    documentation_url: str | None = None
+    baseline_state: Literal["new", "existing"] | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+    fingerprint: str = ""
+    id: str = ""
+
+    def __post_init__(self) -> None:
+        # Same scheme as RepNix: a stable fingerprint ignores the message text so a reworded
+        # finding at the same place still matches its baseline entry.
+        if not self.fingerprint:
+            extra = self.metadata.get("fingerprint") or self.metadata.get("command") or ""
+            parts = [
+                self.provider,
+                self.rule_id or self.type,
+                self.scope or ".",
+                self.file or "",
+                "" if self.line is None else str(self.line),
+                "" if self.column is None else str(self.column),
+                self.type,
+                str(extra),
+            ]
+            self.fingerprint = hashlib.sha256("\0".join(parts).encode()).hexdigest()[:24]
+        if not self.id:
+            self.id = hashlib.sha256(f"{self.fingerprint}\0{self.message}".encode()).hexdigest()[:16]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {k: v for k, v in asdict(self).items() if v not in (None, {}, "")}
+
+
+@dataclass
+class HealthResult:
+    provider: str
+    name: str
+    category: str
+    status: Status
+    findings: list[Finding] = field(default_factory=list)
+    duration_ms: int = 0
+    message: str | None = None
+    command: list[str] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "provider": self.provider,
+            "name": self.name,
+            "category": self.category,
+            "status": self.status,
+            "durationMs": self.duration_ms,
+            "findings": [f.to_dict() for f in self.findings],
+        }
+        if self.message:
+            data["message"] = self.message
+        if self.command:
+            data["command"] = self.command
+        return data
+
+
+@dataclass
+class Detection:
+    """What pyrepnix knows about one provider in one repository."""
+
+    installed: bool
+    configured: bool
+    active: bool
+    evidence: list[str] = field(default_factory=list)
+    config_files: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Recommendation:
+    provider: str
+    category: str
+    priority: Priority
+    reason: str
+    install: list[str] = field(default_factory=list)

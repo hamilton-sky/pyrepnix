@@ -1,0 +1,200 @@
+"""`pyrepnix check`: run every active provider and build one report."""
+
+from __future__ import annotations
+
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from pyrepnix import __version__
+from pyrepnix.config.baseline import read_baseline
+from pyrepnix.config.settings import Config, CustomCheck
+from pyrepnix.core.categories import CATEGORY_IDS
+from pyrepnix.core.models import Finding, HealthResult, severity_at_least
+from pyrepnix.providers.base import Outcome, Provider, RunInput, detect, install_hint, resolve_command
+from pyrepnix.providers.catalog import PROVIDERS
+from pyrepnix.providers.normalizers import generic_failure
+from pyrepnix.repository.detect import RepositoryContext
+from pyrepnix.runners.command import run_command
+
+
+@dataclass
+class HealthRun:
+    ctx: RepositoryContext
+    results: list[HealthResult]
+    exit_code: int
+    new_findings: int = 0
+    existing_findings: int = 0
+    resolved_findings: int = 0
+    errors: int = 0
+    missing_required: list[str] = field(default_factory=list)
+    baseline_used: bool = False
+
+    @property
+    def findings(self) -> list[Finding]:
+        return [f for r in self.results for f in r.findings]
+
+    @property
+    def status(self) -> str:
+        return "error" if self.exit_code == 2 else "findings" if self.exit_code == 1 else "healthy"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schemaVersion": 1,
+            "tool": {"name": "pyrepnix", "version": __version__},
+            "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "repository": {
+                "root": str(self.ctx.root),
+                "envManager": self.ctx.env_manager,
+                "roles": self.ctx.roles,
+                "frameworks": self.ctx.frameworks,
+            },
+            "summary": {
+                "status": self.status,
+                "findings": len(self.findings),
+                "newFindings": self.new_findings,
+                "existingFindings": self.existing_findings,
+                "resolvedFindings": self.resolved_findings,
+                "errors": self.errors,
+                "missingRequired": self.missing_required,
+                "exitCode": self.exit_code,
+            },
+            "results": [r.to_dict() for r in self.results],
+        }
+
+
+@dataclass
+class Task:
+    id: str
+    name: str
+    category: str
+    provider: Provider | None = None
+    command: list[str] | None = None
+    custom: CustomCheck | None = None
+    unavailable: str | None = None
+
+
+def plan_tasks(ctx: RepositoryContext, config: Config, only: str | None = None) -> tuple[list[Task], list[str]]:
+    """Choose what to run. Returns the tasks and the required categories with no active provider."""
+    tasks: list[Task] = []
+    covered: set[str] = set()
+    for provider in PROVIDERS:
+        detection = detect(provider, ctx, config)
+        if not detection.active:
+            continue
+        covered.update(provider.categories)
+        if provider.run is None:
+            continue  # audit-only: runs as part of another provider (e.g. Hypothesis inside pytest)
+        if config.mode(provider.category) == "off":
+            continue
+        if only and only not in provider.categories:
+            continue
+        command = resolve_command(provider, ctx)
+        unavailable = None
+        if command is None:
+            package = provider.packages[0] if provider.packages else provider.binary
+            unavailable = (
+                f"{provider.name} is declared but its `{provider.binary}` command was not found. "
+                f"Install the project's dev dependencies, or run: {install_hint(ctx, str(package))}"
+            )
+        tasks.append(Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable))
+    for custom in config.custom_checks:
+        if config.mode(custom.category) == "off" or (only and only != custom.category):
+            continue
+        covered.add(custom.category)
+        tasks.append(Task(custom.id, custom.name, custom.category, custom=custom))
+    missing = [c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (not only or only == c)]
+    return tasks, missing
+
+
+def _run_custom(custom: CustomCheck, ctx: RepositoryContext, timeout: float) -> Outcome:
+    result = run_command(custom.command, ctx.root, timeout)
+    if result.spawn_error:
+        return Outcome(error=f"{custom.name} could not start: {result.spawn_error}", commands=[result])
+    if result.timed_out:
+        return Outcome(error=f"{custom.name} timed out.", commands=[result])
+    if result.exit_code == 0:
+        return Outcome(commands=[result])
+    finding = generic_failure(
+        custom.id, custom.category, result.output, f"{custom.name} failed (exit {result.exit_code})."
+    )[0]
+    finding.severity = custom.severity  # type: ignore[assignment]
+    finding.metadata["command"] = " ".join(custom.command)
+    return Outcome(findings=[finding], commands=[result])
+
+
+def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> HealthResult:
+    timeout = float(config.timeout_seconds)
+    if task.unavailable:
+        return HealthResult(task.id, task.name, task.category, "error", message=task.unavailable)
+    task_tmp = tmp / task.id
+    task_tmp.mkdir(parents=True, exist_ok=True)
+    try:
+        if task.custom is not None:
+            outcome = _run_custom(task.custom, ctx, timeout)
+        else:
+            assert task.provider is not None and task.provider.run is not None and task.command is not None
+            outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp))
+    except Exception as error:  # a broken parser must not take down the whole run
+        outcome = Outcome(error=f"{task.name} failed unexpectedly: {error!r}")
+    duration = sum(c.duration_ms for c in outcome.commands)
+    command = outcome.commands[0].args if outcome.commands else None
+    for finding in outcome.findings:
+        if finding.type == "check-failed":
+            finding.category = task.category
+    if outcome.error:
+        return HealthResult(
+            task.id, task.name, task.category, "error", outcome.findings, duration, outcome.error, command
+        )
+    status = "pass"
+    if outcome.findings:
+        status = (
+            "fail"
+            if any(severity_at_least(f.severity, config.severity_threshold) for f in outcome.findings)
+            else "warn"
+        )
+    elif outcome.warning:
+        status = "warn"
+    return HealthResult(task.id, task.name, task.category, status, outcome.findings, duration, outcome.warning, command)  # type: ignore[arg-type]
+
+
+def run_check(ctx: RepositoryContext, config: Config, only: str | None = None, use_baseline: bool = True) -> HealthRun:
+    tasks, missing = plan_tasks(ctx, config, only)
+    with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp, ThreadPoolExecutor(max_workers=config.jobs) as pool:
+        results = list(pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks))
+    order = {c: i for i, c in enumerate(CATEGORY_IDS)}
+    results.sort(key=lambda r: (order.get(r.category, 99), r.provider))
+
+    baseline = read_baseline(ctx.root, config.baseline_path) if use_baseline else None
+    findings = [f for r in results for f in r.findings]
+    new = existing = 0
+    for finding in findings:
+        if baseline is not None and finding.fingerprint in baseline:
+            finding.baseline_state = "existing"
+            existing += 1
+        else:
+            finding.baseline_state = "new"
+            new += 1
+    resolved = len(baseline - {f.fingerprint for f in findings}) if baseline is not None else 0
+    counted = [
+        f
+        for f in findings
+        if severity_at_least(f.severity, config.severity_threshold)
+        and (baseline is None or config.baseline_fail_on == "all" or f.baseline_state == "new")
+    ]
+    errors = sum(1 for r in results if r.status == "error")
+    exit_code = 2 if errors or missing else 1 if counted else 0
+    return HealthRun(
+        ctx=ctx,
+        results=results,
+        exit_code=exit_code,
+        new_findings=new,
+        existing_findings=existing,
+        resolved_findings=resolved,
+        errors=errors,
+        missing_required=missing,
+        baseline_used=baseline is not None,
+    )

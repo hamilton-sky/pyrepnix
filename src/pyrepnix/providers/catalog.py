@@ -1,0 +1,763 @@
+"""The built-in provider catalog: which Python tools pyrepnix knows and how to run them."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from pathlib import Path
+
+from pyrepnix.core.models import Finding
+from pyrepnix.providers import normalizers as n
+from pyrepnix.providers.base import Outcome, Provider, RunInput
+from pyrepnix.providers.targets import all_targets, source_targets
+from pyrepnix.repository.detect import RepositoryContext
+from pyrepnix.runners.command import CommandResult, run_command
+
+Parser = Callable[[str, str], list[Finding]]
+
+
+def _exec(inp: RunInput, extra: list[str]) -> CommandResult:
+    return run_command([*inp.command, *extra], inp.ctx.root, inp.timeout)
+
+
+def _failed_to_run(result: CommandResult, name: str) -> str | None:
+    if result.spawn_error:
+        return f"{name} could not start: {result.spawn_error}"
+    if result.timed_out:
+        seconds = int(result.duration_ms / 1000)
+        return f"{name} timed out after {seconds}s. Raise execution.timeout-seconds if this is expected."
+    return None
+
+
+def simple(
+    name: str,
+    args: Callable[[RepositoryContext], list[str]],
+    parse: Parser,
+    *,
+    finding_codes: tuple[int, ...] = (1,),
+    stream: str = "stdout",
+) -> Callable[[RunInput], Outcome]:
+    """A runner for tools that print their findings and exit non-zero when there are any."""
+
+    def runner(inp: RunInput) -> Outcome:
+        result = _exec(inp, args(inp.ctx))
+        error = _failed_to_run(result, name)
+        if error:
+            return Outcome(error=error, commands=[result])
+        text = {"stdout": result.stdout, "stderr": result.stderr}.get(stream, result.output)
+        if result.exit_code == 0:
+            try:
+                return Outcome(findings=parse(text, str(inp.ctx.root)), commands=[result])
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return Outcome(commands=[result])
+        if result.exit_code in finding_codes:
+            try:
+                findings = parse(text, str(inp.ctx.root))
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                return Outcome(
+                    error=f"{name} output could not be read ({exc}).\n{result.output[-2000:]}", commands=[result]
+                )
+            if findings:
+                return Outcome(findings=findings, commands=[result])
+            return Outcome(
+                findings=n.generic_failure(name.lower(), "lint", result.output, f"{name} reported problems."),
+                commands=[result],
+            )
+        return Outcome(error=f"{name} exited with code {result.exit_code}.\n{result.output[-2000:]}", commands=[result])
+
+    return runner
+
+
+def _with_report_file(
+    name: str, build: Callable[[RunInput, Path], list[str]], parse: Parser
+) -> Callable[[RunInput], Outcome]:
+    """For tools that write their JSON report to a file instead of stdout."""
+
+    def runner(inp: RunInput) -> Outcome:
+        report = inp.tmp / f"{name.lower()}-report.json"
+        result = _exec(inp, build(inp, report))
+        error = _failed_to_run(result, name)
+        if error:
+            return Outcome(error=error, commands=[result])
+        if result.exit_code not in (0, 1):
+            return Outcome(
+                error=f"{name} exited with code {result.exit_code}.\n{result.output[-2000:]}", commands=[result]
+            )
+        text = report.read_text(encoding="utf-8") if report.is_file() else "[]"
+        try:
+            return Outcome(findings=parse(text, str(inp.ctx.root)), commands=[result])
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            return Outcome(error=f"{name} report could not be read ({exc}).", commands=[result])
+
+    return runner
+
+
+# Ruff has printed "Would reformat: path" and, since 0.9, a diagnostic-style "--> path:line:col".
+RUFF_FORMAT_PATTERNS = (
+    r"^Would reformat: (?P<file>.+)$",
+    r"^(?P<file>[^\s:][^:\n]*):\d+:\d+: unformatted:",
+    r"^\s*--> (?P<file>[^:\n]+):\d+:\d+",
+)
+
+
+# --- providers with custom runners -----------------------------------------------------------
+
+
+def _pytest(inp: RunInput) -> Outcome:
+    result = _exec(inp, ["-q", "-rfE", "--no-header", "-p", "no:cacheprovider", "--color=no"])
+    error = _failed_to_run(result, "pytest")
+    if error:
+        return Outcome(error=error, commands=[result])
+    if result.exit_code == 0:
+        return Outcome(commands=[result])
+    if result.exit_code == 5:
+        return Outcome(warning="pytest collected no tests.", commands=[result])
+    if result.exit_code == 1:
+        findings = n.pytest(result.stdout, str(inp.ctx.root)) or n.generic_failure(
+            "pytest", "tests", result.output, "pytest reported failing tests."
+        )
+        for finding in findings:
+            finding.category = "tests"
+        return Outcome(findings=findings, commands=[result])
+    return Outcome(error=f"pytest exited with code {result.exit_code}.\n{result.output[-2000:]}", commands=[result])
+
+
+def _coverage(inp: RunInput) -> Outcome:
+    data_file = str(inp.tmp / ".coverage")
+    env = {"COVERAGE_FILE": data_file}
+    run = run_command(
+        [*inp.command, "run", "-m", "pytest", "-q", "-p", "no:cacheprovider"], inp.ctx.root, inp.timeout, env
+    )
+    error = _failed_to_run(run, "coverage")
+    if error:
+        return Outcome(error=error, commands=[run])
+    if run.exit_code not in (0, 1):
+        return Outcome(error=f"coverage run exited with code {run.exit_code}.\n{run.output[-2000:]}", commands=[run])
+    report = run_command([*inp.command, "report", "--format=total"], inp.ctx.root, inp.timeout, env)
+    if report.exit_code not in (0, 2):
+        return Outcome(error=f"coverage report failed.\n{report.output[-2000:]}", commands=[run, report])
+    # `--format=total` prints the number first; a fail_under message may follow on stdout.
+    match = re.search(r"^\s*(\d+(?:\.\d+)?)\s*$", report.stdout, re.MULTILINE)
+    if match:
+        total = float(match.group(1))
+    else:
+        return Outcome(error=f"coverage total could not be read: {report.output[-500:]}", commands=[run, report])
+    minimum = inp.config.coverage_min
+    if minimum is None:
+        fail_under = (inp.ctx.tool.get("coverage", {}).get("report", {}) or {}).get("fail_under")
+        minimum = float(fail_under) if isinstance(fail_under, (int, float)) else None
+    findings = []
+    if minimum is not None and total < minimum:
+        findings.append(
+            Finding(
+                provider="coverage",
+                category="coverage",
+                type="coverage-below-threshold",
+                severity="error",
+                message=f"Line coverage is {total:.1f}%, below the required {minimum:g}%.",
+                rule_id="coverage/threshold",
+                remediation="Add tests for uncovered code, or lower the threshold deliberately.",
+            )
+        )
+    return Outcome(findings=findings, commands=[run, report])
+
+
+def _pip_licenses(inp: RunInput) -> Outcome:
+    result = _exec(inp, ["--format=json", "--with-urls"])
+    error = _failed_to_run(result, "pip-licenses")
+    if error or result.exit_code != 0:
+        return Outcome(error=error or f"pip-licenses failed.\n{result.output[-2000:]}", commands=[result])
+    allow = {a.lower() for a in inp.config.license_allow}
+    deny = {d.lower() for d in inp.config.license_deny}
+    findings = []
+    for pkg in json.loads(result.stdout or "[]"):
+        name, license_text = pkg.get("Name", "?"), str(pkg.get("License", "UNKNOWN"))
+        parts = {p.strip().lower() for p in re.split(r";|\bOR\b|\bAND\b", license_text) if p.strip()}
+        denied = parts & deny
+        not_allowed = allow and not (parts & allow)
+        if denied or not_allowed:
+            findings.append(
+                Finding(
+                    provider="pip-licenses",
+                    category="licenses",
+                    type="license-policy",
+                    severity="error",
+                    message=f"{name} {pkg.get('Version', '')} uses {license_text}, "
+                    + ("which the policy denies." if denied else "which is not in the allowed list."),
+                    rule_id="pip-licenses/policy",
+                    metadata={"fingerprint": f"{name}:{license_text}"},
+                )
+            )
+    return Outcome(findings=findings, commands=[result])
+
+
+def _release_metadata(inp: RunInput) -> Outcome:
+    """A built-in check, like RepNix's release check: nothing to install."""
+    ctx = inp.ctx
+    project = ctx.pyproject.get("project", {})
+    findings: list[Finding] = []
+
+    def add(kind: str, message: str, remediation: str) -> None:
+        findings.append(
+            Finding(
+                provider="release-metadata",
+                category="release",
+                type=kind,
+                severity="warning",
+                message=message,
+                rule_id=f"release-metadata/{kind}",
+                file="pyproject.toml",
+                remediation=remediation,
+            )
+        )
+
+    if not ctx.has_file("pyproject.toml"):
+        add("missing-pyproject", "There is no pyproject.toml.", "Describe the package in pyproject.toml (PEP 621).")
+        return Outcome(findings=findings)
+    dynamic = project.get("dynamic", []) or []
+    if project and "version" not in project and "version" not in dynamic:
+        add("missing-version", "[project] declares no version.", "Set project.version or list it in project.dynamic.")
+    for key in ("description", "readme", "license"):
+        if project and key not in project and key not in dynamic:
+            add(f"missing-{key}", f"[project] has no {key}.", f"Add project.{key} so PyPI shows it.")
+    changelogs = [
+        f for f in ctx.files if "/" not in f and f.lower().split(".")[0] in ("changelog", "changes", "history", "news")
+    ]
+    if not changelogs and not ctx.has_file("changelog.d") and "towncrier" not in ctx.tool:
+        add("missing-changelog", "No changelog file was found.", "Add CHANGELOG.md, or use towncrier fragments.")
+    return Outcome(findings=findings)
+
+
+def _twine(inp: RunInput) -> Outcome:
+    dist = inp.ctx.root / "dist"
+    files = sorted(str(p.relative_to(inp.ctx.root)) for p in dist.glob("*") if p.suffix in (".whl", ".gz"))
+    if not files:
+        return Outcome(warning="No built distributions in dist/. Run your build first (for example `python -m build`).")
+    result = _exec(inp, ["check", "--strict", *files])
+    error = _failed_to_run(result, "twine")
+    if error:
+        return Outcome(error=error, commands=[result])
+    if result.exit_code == 0:
+        return Outcome(commands=[result])
+    return Outcome(
+        findings=n.generic_failure("twine", "package-health", result.output, "twine check found problems in dist/."),
+        commands=[result],
+    )
+
+
+def _has_tests(ctx: RepositoryContext) -> bool:
+    return bool(ctx.test_files)
+
+
+def _is_library(ctx: RepositoryContext) -> bool:
+    return "library" in ctx.roles
+
+
+def _has_workflows(ctx: RepositoryContext) -> bool:
+    return bool(ctx.workflow_files)
+
+
+def _uses_hypothesis(ctx: RepositoryContext) -> bool:
+    for rel in ctx.test_files[:2000]:
+        try:
+            if re.search(
+                r"^\s*(from|import) hypothesis\b", (ctx.root / rel).read_text(encoding="utf-8", errors="replace"), re.M
+            ):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _bandit_args(ctx: RepositoryContext) -> list[str]:
+    args = ["-r", *source_targets(ctx), "-f", "json", "-q"]
+    if "bandit" in ctx.tool:
+        args[:0] = ["-c", "pyproject.toml"]
+    return args
+
+
+def _pip_audit_args(ctx: RepositoryContext) -> list[str]:
+    args = ["-f", "json", "--progress-spinner", "off"]
+    if ctx.has_file("requirements.txt") and ctx.venv_bin is None:
+        args += ["-r", "requirements.txt"]
+    return args
+
+
+def _mypy_args(ctx: RepositoryContext) -> list[str]:
+    args = ["--no-color-output", "--show-column-numbers", "--no-error-summary", "--show-error-codes"]
+    if "files" in (ctx.tool.get("mypy") or {}) or ctx.setup_cfg.has_option("mypy", "files"):
+        return args
+    return [*args, *all_targets(ctx)]
+
+
+PROVIDERS: tuple[Provider, ...] = (
+    # types
+    Provider(
+        id="mypy",
+        name="mypy",
+        category="types",
+        packages=("mypy",),
+        binary="mypy",
+        description="Type-checks annotated Python code before it runs.",
+        docs="https://mypy.readthedocs.io/",
+        run=simple("mypy", _mypy_args, n.mypy),
+        tool_sections=("mypy",),
+        config_files=("mypy.ini", ".mypy.ini"),
+        ini_sections=(("setup.cfg", "mypy"),),
+        usage=r"(^|[\s/'\"])mypy([\s'\"]|$)",
+        priority="baseline",
+    ),
+    Provider(
+        id="pyright",
+        name="Pyright",
+        category="types",
+        packages=("pyright", "basedpyright"),
+        binary="pyright",
+        description="Fast static type checker for Python.",
+        docs="https://microsoft.github.io/pyright/",
+        run=simple("Pyright", lambda ctx: ["--outputjson"], n.pyright),
+        tool_sections=("pyright",),
+        config_files=("pyrightconfig.json",),
+        usage=r"(^|[\s/'\"])pyright([\s'\"]|$)",
+    ),
+    # lint
+    Provider(
+        id="ruff",
+        name="Ruff",
+        category="lint",
+        packages=("ruff",),
+        binary="ruff",
+        description="Finds bugs and risky or inconsistent code with hundreds of fast lint rules.",
+        docs="https://docs.astral.sh/ruff/linter/",
+        run=simple(
+            "Ruff", lambda ctx: ["check", "--output-format", "json", "--no-fix", "--exit-zero", "."], n.ruff_check
+        ),
+        tool_sections=("ruff",),
+        config_files=("ruff.toml", ".ruff.toml"),
+        usage=r"ruff(\s+check|-pre-commit|\s*$|['\"]?\s*\n)|id:\s*ruff\b",
+        zero_config=True,
+        priority="baseline",
+    ),
+    Provider(
+        id="flake8",
+        name="Flake8",
+        category="lint",
+        packages=("flake8",),
+        binary="flake8",
+        description="Checks style and common errors with pycodestyle and pyflakes.",
+        docs="https://flake8.pycqa.org/",
+        run=simple("Flake8", lambda ctx: ["--exit-zero", "."], n.flake8),
+        config_files=(".flake8",),
+        ini_sections=(("setup.cfg", "flake8"), ("tox.ini", "flake8")),
+        usage=r"(^|[\s/'\"])flake8([\s'\"]|$)",
+    ),
+    Provider(
+        id="pylint",
+        name="Pylint",
+        category="lint",
+        extra_categories=("duplication",),
+        packages=("pylint",),
+        binary="pylint",
+        description="Deep static analysis, including duplicate-code detection.",
+        docs="https://pylint.readthedocs.io/",
+        run=simple("Pylint", lambda ctx: ["--output-format=json", "--exit-zero", *all_targets(ctx)], n.pylint),
+        tool_sections=("pylint",),
+        config_files=(".pylintrc", "pylintrc"),
+        usage=r"(^|[\s/'\"])pylint([\s'\"]|$)",
+        priority="advanced",
+    ),
+    # format
+    Provider(
+        id="ruff-format",
+        name="Ruff formatter",
+        category="format",
+        packages=("ruff",),
+        binary="ruff",
+        description="Formats Python code consistently (Black-compatible).",
+        docs="https://docs.astral.sh/ruff/formatter/",
+        run=simple(
+            "Ruff formatter",
+            lambda ctx: ["format", "--check", "."],
+            lambda out, root: n.reformat_lines("ruff-format", out, RUFF_FORMAT_PATTERNS, root, "ruff format"),
+        ),
+        tool_sections=("ruff.format",),
+        usage=r"ruff\s+format|id:\s*ruff-format\b",
+        priority="baseline",
+    ),
+    Provider(
+        id="black",
+        name="Black",
+        category="format",
+        packages=("black",),
+        binary="black",
+        description="The uncompromising Python code formatter.",
+        docs="https://black.readthedocs.io/",
+        run=simple(
+            "Black",
+            lambda ctx: ["--check", "."],
+            lambda out, root: n.reformat_lines("black", out, r"^would reformat (?P<file>.+)$", root, "black ."),
+            stream="stderr",
+        ),
+        tool_sections=("black",),
+        usage=r"(^|[\s/'\"])black([\s'\"]|$)|id:\s*black\b",
+    ),
+    Provider(
+        id="isort",
+        name="isort",
+        category="format",
+        packages=("isort",),
+        binary="isort",
+        description="Sorts imports consistently.",
+        docs="https://pycqa.github.io/isort/",
+        run=simple(
+            "isort",
+            lambda ctx: ["--check-only", "."],
+            lambda out, root: n.reformat_lines(
+                "isort", out, r"^ERROR: (?P<file>.+?) Imports are incorrectly sorted", root, "isort ."
+            ),
+            stream="both",
+        ),
+        tool_sections=("isort",),
+        config_files=(".isort.cfg",),
+        ini_sections=(("setup.cfg", "isort"), ("tox.ini", "isort")),
+        usage=r"(^|[\s/'\"])isort([\s'\"]|$)",
+    ),
+    # tests
+    Provider(
+        id="pytest",
+        name="pytest",
+        category="tests",
+        packages=("pytest",),
+        binary="pytest",
+        description="Runs your test suite.",
+        docs="https://docs.pytest.org/",
+        run=_pytest,
+        tool_sections=("pytest",),
+        config_files=("pytest.ini",),
+        ini_sections=(("setup.cfg", "tool:pytest"), ("tox.ini", "pytest")),
+        zero_config=True,
+        priority="baseline",
+    ),
+    # coverage
+    Provider(
+        id="coverage",
+        name="coverage.py",
+        category="coverage",
+        packages=("coverage", "pytest-cov"),
+        binary="coverage",
+        description="Measures which lines your tests run, with an optional minimum.",
+        docs="https://coverage.readthedocs.io/",
+        run=_coverage,
+        tool_sections=("coverage",),
+        config_files=(".coveragerc",),
+        ini_sections=(("setup.cfg", "coverage:run"), ("tox.ini", "coverage:run")),
+        usage=r"coverage\s+run|--cov\b",
+        configured_check=lambda ctx, cfg: cfg.coverage_min is not None,
+        applies=_has_tests,
+    ),
+    # dead code
+    Provider(
+        id="vulture",
+        name="Vulture",
+        category="dead-code",
+        packages=("vulture",),
+        binary="vulture",
+        description="Finds unused functions, classes, variables, and imports.",
+        docs="https://github.com/jendrikseipp/vulture",
+        run=simple(
+            "Vulture", lambda ctx: [] if "vulture" in ctx.tool else source_targets(ctx), n.vulture, finding_codes=(1, 3)
+        ),
+        tool_sections=("vulture",),
+        usage=r"(^|[\s/'\"])vulture([\s'\"]|$)",
+        zero_config=True,
+    ),
+    Provider(
+        id="deptry",
+        name="deptry",
+        category="dead-code",
+        packages=("deptry",),
+        binary="deptry",
+        description="Finds unused, missing, and misplaced dependencies.",
+        docs="https://deptry.com/",
+        run=_with_report_file("deptry", lambda inp, report: [".", "--json-output", str(report)], n.deptry),
+        tool_sections=("deptry",),
+        usage=r"(^|[\s/'\"])deptry([\s'\"]|$)",
+        zero_config=True,
+        applies=lambda ctx: ctx.has_file("pyproject.toml"),
+    ),
+    # security
+    Provider(
+        id="pip-audit",
+        name="pip-audit",
+        category="security",
+        packages=("pip-audit",),
+        binary="pip-audit",
+        description="Checks installed or required packages against known vulnerabilities (queries PyPI/OSV online).",
+        docs="https://github.com/pypa/pip-audit",
+        run=simple("pip-audit", _pip_audit_args, n.pip_audit),
+        usage=r"pip-audit",
+        zero_config=True,
+        priority="baseline",
+    ),
+    Provider(
+        id="osv-scanner",
+        name="OSV-Scanner",
+        category="security",
+        packages=(),
+        binary="osv-scanner",
+        description="Scans lock files against an offline OSV vulnerability database.",
+        docs="https://google.github.io/osv-scanner/",
+        run=simple(
+            "OSV-Scanner",
+            lambda ctx: ["scan", "source", "--offline-vulnerabilities", "--format=json", "--recursive", "."],
+            n.osv_scanner,
+        ),
+        config_files=("osv-scanner.toml",),
+        usage=r"osv-scanner",
+        zero_config=True,
+        binary_only=True,
+    ),
+    # code security
+    Provider(
+        id="bandit",
+        name="Bandit",
+        category="code-security",
+        packages=("bandit",),
+        binary="bandit",
+        description="Finds common security issues in Python source code.",
+        docs="https://bandit.readthedocs.io/",
+        run=simple("Bandit", _bandit_args, n.bandit),
+        tool_sections=("bandit",),
+        config_files=(".bandit",),
+        usage=r"(^|[\s/'\"])bandit([\s'\"]|$)",
+        zero_config=True,
+    ),
+    Provider(
+        id="semgrep",
+        name="Semgrep",
+        category="code-security",
+        packages=("semgrep",),
+        binary="semgrep",
+        description="Runs your repository's own Semgrep rules.",
+        docs="https://semgrep.dev/docs/",
+        run=simple(
+            "Semgrep",
+            lambda ctx: ["scan", "--json", "--metrics", "off", "--config", ".semgrep.yml", "--error"],
+            n.semgrep,
+        ),
+        config_files=(".semgrep.yml",),
+        priority="advanced",
+    ),
+    # property-based testing (runs inside the test suite)
+    Provider(
+        id="hypothesis",
+        name="Hypothesis",
+        category="property-testing",
+        packages=("hypothesis",),
+        binary=None,
+        description="Property-based tests that run inside pytest.",
+        docs="https://hypothesis.readthedocs.io/",
+        run=None,
+        configured_check=lambda ctx, cfg: _uses_hypothesis(ctx),
+        priority="advanced",
+        applies=_has_tests,
+    ),
+    # architecture
+    Provider(
+        id="import-linter",
+        name="Import Linter",
+        category="architecture",
+        packages=("import-linter",),
+        binary="lint-imports",
+        description="Enforces rules about which modules may import which.",
+        docs="https://import-linter.readthedocs.io/",
+        run=simple("Import Linter", lambda ctx: ["--no-cache"], n.import_linter),
+        tool_sections=("importlinter",),
+        config_files=(".importlinter",),
+        ini_sections=(("setup.cfg", "importlinter"),),
+        priority="advanced",
+    ),
+    # secrets
+    Provider(
+        id="gitleaks",
+        name="Gitleaks",
+        category="secrets",
+        packages=(),
+        binary="gitleaks",
+        description="Finds committed credentials and other secrets.",
+        docs="https://github.com/gitleaks/gitleaks",
+        run=_with_report_file(
+            "Gitleaks",
+            lambda inp, report: [
+                "detect",
+                "--source",
+                ".",
+                "--no-banner",
+                "--redact",
+                "--report-format",
+                "json",
+                "--report-path",
+                str(report),
+                "--exit-code",
+                "1",
+            ],
+            n.gitleaks,
+        ),
+        config_files=(".gitleaks.toml",),
+        usage=r"gitleaks",
+        zero_config=True,
+        binary_only=True,
+    ),
+    # licenses
+    Provider(
+        id="pip-licenses",
+        name="pip-licenses",
+        category="licenses",
+        packages=("pip-licenses",),
+        binary="pip-licenses",
+        description="Checks installed dependency licenses against your allow/deny policy.",
+        docs="https://github.com/raimon49/pip-licenses",
+        run=_pip_licenses,
+        configured_check=lambda ctx, cfg: bool(cfg.license_allow or cfg.license_deny),
+        priority="advanced",
+    ),
+    # documentation
+    Provider(
+        id="codespell",
+        name="codespell",
+        category="documentation",
+        packages=("codespell",),
+        binary="codespell",
+        description="Finds common misspellings in code and docs.",
+        docs="https://github.com/codespell-project/codespell",
+        run=simple("codespell", lambda ctx: [], n.codespell, finding_codes=(1, 65), stream="both"),
+        tool_sections=("codespell",),
+        config_files=(".codespellrc",),
+        ini_sections=(("setup.cfg", "codespell"),),
+        usage=r"codespell",
+        zero_config=True,
+    ),
+    Provider(
+        id="interrogate",
+        name="interrogate",
+        category="documentation",
+        packages=("interrogate",),
+        binary="interrogate",
+        description="Checks docstring coverage against a minimum.",
+        docs="https://interrogate.readthedocs.io/",
+        run=lambda inp: _interrogate(inp),
+        tool_sections=("interrogate",),
+        usage=r"interrogate",
+        priority="advanced",
+    ),
+    # release
+    Provider(
+        id="release-metadata",
+        name="Release metadata",
+        category="release",
+        packages=(),
+        binary=None,
+        description="Built-in check for a version, description, readme, license, and changelog.",
+        docs="https://packaging.python.org/en/latest/specifications/pyproject-toml/",
+        run=_release_metadata,
+        zero_config=True,
+        applies=_is_library,
+    ),
+    # CI
+    Provider(
+        id="actionlint",
+        name="actionlint",
+        category="ci",
+        packages=(),
+        binary="actionlint",
+        description="Checks GitHub Actions workflow syntax and expressions.",
+        docs="https://github.com/rhysd/actionlint",
+        run=simple("actionlint", lambda ctx: ["-format", "{{json .}}"], n.actionlint),
+        zero_config=True,
+        binary_only=True,
+        priority="optional",
+        applies=_has_workflows,
+    ),
+    Provider(
+        id="zizmor",
+        name="zizmor",
+        category="ci",
+        packages=("zizmor",),
+        binary="zizmor",
+        description="Finds security problems in GitHub Actions workflows.",
+        docs="https://docs.zizmor.sh/",
+        run=simple(
+            "zizmor",
+            lambda ctx: ["--format", "json", "--offline", ".github/workflows"],
+            n.zizmor,
+            finding_codes=tuple(range(1, 20)),
+        ),
+        config_files=("zizmor.yml", ".github/zizmor.yml"),
+        usage=r"zizmor",
+        zero_config=True,
+        applies=_has_workflows,
+    ),
+    # package health
+    Provider(
+        id="validate-pyproject",
+        name="validate-pyproject",
+        category="package-health",
+        packages=("validate-pyproject",),
+        binary="validate-pyproject",
+        description="Validates pyproject.toml against the packaging standards.",
+        docs="https://validate-pyproject.readthedocs.io/",
+        run=lambda inp: _validate_pyproject(inp),
+        zero_config=True,
+        applies=lambda ctx: _is_library(ctx) and ctx.has_file("pyproject.toml"),
+    ),
+    Provider(
+        id="twine",
+        name="twine check",
+        category="package-health",
+        packages=("twine",),
+        binary="twine",
+        description="Checks that built distributions will render correctly on PyPI.",
+        docs="https://twine.readthedocs.io/",
+        run=_twine,
+        usage=r"twine\s+check",
+        applies=_is_library,
+    ),
+)
+
+
+def _interrogate(inp: RunInput) -> Outcome:
+    # With [tool.interrogate] the project's own settings apply; otherwise use a common default.
+    result = _exec(inp, [] if "interrogate" in inp.ctx.tool else ["--quiet", "--fail-under", "80"])
+    error = _failed_to_run(result, "interrogate")
+    if error:
+        return Outcome(error=error, commands=[result])
+    if result.exit_code == 0:
+        return Outcome(commands=[result])
+    if result.exit_code == 1:
+        return Outcome(
+            findings=n.generic_failure(
+                "interrogate", "documentation", result.output, "Docstring coverage is below the configured minimum."
+            ),
+            commands=[result],
+        )
+    return Outcome(
+        error=f"interrogate exited with code {result.exit_code}.\n{result.output[-2000:]}", commands=[result]
+    )
+
+
+def _validate_pyproject(inp: RunInput) -> Outcome:
+    result = _exec(inp, ["pyproject.toml"])
+    error = _failed_to_run(result, "validate-pyproject")
+    if error:
+        return Outcome(error=error, commands=[result])
+    if result.exit_code == 0:
+        return Outcome(commands=[result])
+    finding = n.generic_failure("validate-pyproject", "package-health", result.output, "pyproject.toml is not valid.")[
+        0
+    ]
+    finding.file = "pyproject.toml"
+    return Outcome(findings=[finding], commands=[result])
+
+
+PROVIDERS_BY_ID = {provider.id: provider for provider in PROVIDERS}

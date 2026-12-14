@@ -1,0 +1,150 @@
+"""pyrepnix configuration: `[tool.pyrepnix]` in pyproject.toml, or a `pyrepnix.toml` file.
+
+Configuration is optional and strict: unknown keys fail with a suggestion, like RepNix.
+"""
+
+from __future__ import annotations
+
+import difflib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pyrepnix.core.categories import CATEGORY_IDS
+from pyrepnix.core.models import SEVERITY_ORDER
+from pyrepnix.repository.toml import TOMLDecodeError, load_toml
+
+MODES = ("required", "optional", "off")
+TOP_KEYS = ("categories", "severity-threshold", "execution", "baseline", "policies", "custom-checks", "providers")
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass
+class CustomCheck:
+    id: str
+    name: str
+    category: str
+    command: list[str]
+    severity: str = "error"
+
+
+@dataclass
+class Config:
+    source: str | None = None
+    category_modes: dict[str, str] = field(default_factory=dict)
+    severity_threshold: str = "warning"
+    jobs: int = 2
+    timeout_seconds: int = 300
+    baseline_path: str = ".pyrepnix-baseline.json"
+    baseline_fail_on: str = "new"
+    license_allow: list[str] = field(default_factory=list)
+    license_deny: list[str] = field(default_factory=list)
+    coverage_min: float | None = None
+    custom_checks: list[CustomCheck] = field(default_factory=list)
+    disabled_providers: list[str] = field(default_factory=list)
+
+    def mode(self, category: str) -> str:
+        return self.category_modes.get(category, "optional")
+
+
+def _suggest(value: str, options: tuple[str, ...] | list[str]) -> str:
+    close = difflib.get_close_matches(value, list(options), n=1)
+    return f" Did you mean '{close[0]}'?" if close else ""
+
+
+def _check_keys(data: dict[str, Any], allowed: tuple[str, ...], where: str) -> None:
+    for key in data:
+        if key not in allowed:
+            raise ConfigError(f"Unknown key '{key}' in {where}.{_suggest(key, allowed)}")
+
+
+def _expect(value: Any, kind: type | tuple[type, ...], where: str) -> Any:
+    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+        raise ConfigError(f"{where} has the wrong type.")
+    return value
+
+
+def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
+    _expect(data, dict, "[tool.pyrepnix]")
+    _check_keys(data, TOP_KEYS, "[tool.pyrepnix]")
+    config = Config(source=source)
+    for category, value in _expect(data.get("categories", {}), dict, "categories").items():
+        if category not in CATEGORY_IDS:
+            raise ConfigError(f"Unknown category '{category}'.{_suggest(category, CATEGORY_IDS)}")
+        mode = value.get("mode") if isinstance(value, dict) else value
+        if mode not in MODES:
+            raise ConfigError(f"Category '{category}' mode must be one of {', '.join(MODES)}.")
+        config.category_modes[category] = mode
+    threshold = data.get("severity-threshold", "warning")
+    if threshold not in SEVERITY_ORDER:
+        raise ConfigError("severity-threshold must be info, warning, or error.")
+    config.severity_threshold = threshold
+    execution = _expect(data.get("execution", {}), dict, "execution")
+    _check_keys(execution, ("jobs", "timeout-seconds"), "execution")
+    config.jobs = max(1, _expect(execution.get("jobs", 2), int, "execution.jobs"))
+    config.timeout_seconds = max(1, _expect(execution.get("timeout-seconds", 300), int, "execution.timeout-seconds"))
+    baseline = _expect(data.get("baseline", {}), dict, "baseline")
+    _check_keys(baseline, ("path", "fail-on"), "baseline")
+    config.baseline_path = _expect(baseline.get("path", config.baseline_path), str, "baseline.path")
+    fail_on = baseline.get("fail-on", "new")
+    if fail_on not in ("new", "all"):
+        raise ConfigError("baseline.fail-on must be 'new' or 'all'.")
+    config.baseline_fail_on = fail_on
+    policies = _expect(data.get("policies", {}), dict, "policies")
+    _check_keys(policies, ("licenses", "coverage"), "policies")
+    licenses = _expect(policies.get("licenses", {}), dict, "policies.licenses")
+    _check_keys(licenses, ("allow", "deny"), "policies.licenses")
+    config.license_allow = list(_expect(licenses.get("allow", []), list, "policies.licenses.allow"))
+    config.license_deny = list(_expect(licenses.get("deny", []), list, "policies.licenses.deny"))
+    coverage = _expect(policies.get("coverage", {}), dict, "policies.coverage")
+    _check_keys(coverage, ("lines",), "policies.coverage")
+    if "lines" in coverage:
+        config.coverage_min = float(_expect(coverage["lines"], (int, float), "policies.coverage.lines"))
+    providers = _expect(data.get("providers", {}), dict, "providers")
+    _check_keys(providers, ("disable",), "providers")
+    config.disabled_providers = list(_expect(providers.get("disable", []), list, "providers.disable"))
+    for index, raw in enumerate(_expect(data.get("custom-checks", []), list, "custom-checks")):
+        where = f"custom-checks[{index}]"
+        _expect(raw, dict, where)
+        _check_keys(raw, ("id", "name", "category", "command", "severity"), where)
+        for key in ("id", "category", "command"):
+            if key not in raw:
+                raise ConfigError(f"{where} needs '{key}'.")
+        if raw["category"] not in CATEGORY_IDS:
+            raise ConfigError(
+                f"{where} has unknown category '{raw['category']}'.{_suggest(raw['category'], CATEGORY_IDS)}"
+            )
+        command = raw["command"]
+        if isinstance(command, str):
+            import shlex
+
+            command = shlex.split(command)
+        severity = raw.get("severity", "error")
+        if severity not in SEVERITY_ORDER:
+            raise ConfigError(f"{where}.severity must be info, warning, or error.")
+        config.custom_checks.append(
+            CustomCheck(
+                id=str(raw["id"]),
+                name=str(raw.get("name", raw["id"])),
+                category=raw["category"],
+                command=[str(part) for part in _expect(command, list, f"{where}.command")],
+                severity=severity,
+            )
+        )
+    return config
+
+
+def load_config(root: Path, pyproject: dict[str, Any]) -> Config:
+    standalone = root / "pyrepnix.toml"
+    if standalone.is_file():
+        try:
+            return parse_config(load_toml(standalone), "pyrepnix.toml")
+        except TOMLDecodeError as error:
+            raise ConfigError(f"pyrepnix.toml could not be parsed: {error}") from error
+    section = pyproject.get("tool", {}).get("pyrepnix") if isinstance(pyproject.get("tool"), dict) else None
+    if section is None:
+        return Config()
+    return parse_config(section, "pyproject.toml [tool.pyrepnix]")
