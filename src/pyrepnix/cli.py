@@ -16,6 +16,7 @@ from pyrepnix.fix import run_fix
 from pyrepnix.reporting import reporters
 from pyrepnix.reporting.terminal import Painter, use_color
 from pyrepnix.repository.detect import detect_repository
+from pyrepnix.setup import SetupError, build_plan
 
 EXIT_ERROR = 2
 
@@ -52,6 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
     fix.add_argument("category", nargs="?", choices=CATEGORY_IDS, metavar="category", help="fix only this category")
     fix.add_argument("--no-check", action="store_true", help="skip the re-check after fixing")
 
+    setup = sub.add_parser("setup", help="plan the packages and [tool.X] sections the baseline checks need")
+    setup.add_argument("--plan", action="store_true", help="print the setup plan without changing anything")
+    setup.add_argument("--format", choices=("text", "json"), default=None, help="plan format (only with --plan)")
+    setup.add_argument("--select", help="comma-separated provider ids to plan instead of the baseline")
+
     sub.add_parser("categories", help="list health categories")
     return parser
 
@@ -64,7 +70,10 @@ def _emit(text: str, output: Path | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "setup" and args.format is not None and not args.plan:
+        parser.error("--format is only accepted with --plan")
     if args.command == "categories":
         from pyrepnix.core.categories import CATEGORIES
 
@@ -107,6 +116,22 @@ def main(argv: list[str] | None = None) -> int:
         if fixed.check is not None:
             _emit(reporters.render_check(fixed.check, paint), None)
         return fixed.exit_code
+
+    if args.command == "setup":
+        if not args.plan:
+            print("pyrepnix: `setup` needs --plan for now.", file=sys.stderr)
+            return EXIT_ERROR
+        select = [i.strip() for i in args.select.split(",") if i.strip()] if args.select else None
+        try:
+            setup_plan = build_plan(ctx, config, select)
+        except SetupError as error:
+            print(f"pyrepnix: {error}", file=sys.stderr)
+            return EXIT_ERROR
+        if args.format == "json":
+            _emit(reporters.render_json(setup_plan.to_dict()), None)
+        else:
+            _emit(reporters.render_setup_plan(setup_plan, paint), None)
+        return 0
 
     try:
         run = run_check(ctx, config, only=args.category, use_baseline=not (args.no_baseline or args.write_baseline))

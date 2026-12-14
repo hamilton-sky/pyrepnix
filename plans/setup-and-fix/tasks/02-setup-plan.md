@@ -1,7 +1,7 @@
 # Add `pyrepnix setup --plan`: build and print the setup plan
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: —
 Test first: yes
 Level: 2
@@ -40,3 +40,15 @@ prints "kind": "pyrepnix-setup-plan"
 
 ## Answer
 
+**Built**: `loads_toml` in `src/pyrepnix/repository/toml.py`; new `src/pyrepnix/setup.py` (`SetupPlan`, `SetupError`, `build_plan`); `render_setup_plan` in `src/pyrepnix/reporting/reporters.py`; `setup` subparser (`--plan`, `--format`, `--select`) and branch in `src/pyrepnix/cli.py`; `tests/test_setup.py` (20 tests, committed first as 818ffea and failing on the missing `loads_toml`).
+
+**Proof**:
+- `python -m pytest tests/test_setup.py -q` printed `20 passed`.
+- `python -m pyrepnix setup --plan --format json` printed `"kind": "pyrepnix-setup-plan"`, exit 0.
+- Also run: acceptance `test_story_1_preview_a_setup_plan.py` `18 passed`; `python -m pytest -q tests` `65 passed`; `ruff check .`, `ruff format --check .`, `mypy` clean.
+
+**Decisions**: `providers` lists the planned (non-active) candidates, including ones that only give a manual step. Binary-only and not-applicable providers add a manual line and no package. Providers needing project config (`configured_check`, import-linter, no `tool_sections`) add their package when missing plus a manual line with the audit's reason. `files` always has `pyproject.toml` (null when missing) plus env-manager files that exist. pip with a venv uses `python -m pip install` as the argv. `--format` without `--plan` is an argparse error (exit 2). Parse failures of `pyproject.toml` produce a conflict with empty `providers`.
+
+**Shortcuts taken**: none.
+
+**For later tickets**: ticket 03 owns the `# Added by pyrepnix setup` comment; `_section_conflict` validates old text + blank line + section text, so the appender should write the same shape. The `setup` branch without `--plan` in `cli.py` prints "`setup` needs --plan for now." and exits 2; replace it. `SetupPlan.install_argv` starts with `python` for pip, which must be resolved to the project's venv interpreter when run.

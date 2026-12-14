@@ -5,3 +5,4 @@ trap, a quirk of the environment. Append one or two lines, newest last, tagged w
 ticket number. Never edit or delete another line. Keep it short; a human prunes it.
 
 - (01) Fake tools in `.venv/bin` count as installed for detect(); to test an inactive provider drop its dependency, its `[tool.*]` section and its fake. `ruff format` is needed on edited files (line length 120).
+- (02) `tests/conftest.py` repo has no lock file, so its env manager is `pip` with a venv; write `uv.lock` etc. to test other managers.
