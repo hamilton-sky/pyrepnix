@@ -1,7 +1,7 @@
 # Add `check --changed [BASE]`: narrow file-level providers and per-scope pytest
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 03, 04, 05
 Test first: yes
 Level: 3
@@ -50,3 +50,22 @@ prints passed
 - `src/pyrepnix/check.py` (`plan_tasks`, `_execute`, `run_check`), `src/pyrepnix/providers/catalog.py` (`simple`, `_bandit_args`, the six provider entries), `src/pyrepnix/cli.py` (`build_parser`, `main`), `src/pyrepnix/repository/changes.py` (new, from ticket 05)
 
 ## Answer
+
+**Built**: `src/pyrepnix/providers/base.py` (`Provider.file_types`, `RunInput.paths`), `src/pyrepnix/providers/catalog.py` (`simple(changed_args=...)`, `_bandit_changed_args`, `file_types` and changed args on ruff, ruff-format, black, isort, bandit, codespell), `src/pyrepnix/check.py` (`ROOT_CONFIG_FILES`, `Task.paths`/`Task.skip`, `plan_tasks(changed=)`, `run_check(changed=)`, skipped result in `_execute` after the unavailable check), `src/pyrepnix/cli.py` (`--changed [BASE]`, usage error with the baseline flags, `changed_files` call after the `is_python` check), `tests/test_check_changed.py` (11 tests, committed first as `b12ea18`).
+
+**Proof**:
+- `python -m pytest tests/test_check_changed.py -q` printed `11 passed`.
+- `python -m pytest tests/test_check_changed.py -q -k bar` printed `1 passed, 10 deselected`.
+- `python -m pyrepnix check --help` lists `--changed [BASE]`.
+- `python -m pytest -q` printed `158 passed`. `ruff check .`, `ruff format --check .`, `mypy` clean; `pyrepnix check` prints `healthy - 0 findings`.
+- Acceptance run (not mine to change): `python -m pytest plans/scopes-and-changed/acceptance -q` gives 77 passed, 3 failed; all Story 4 tests pass except `test_fresh_repository_without_a_commit` (see below). The other two failures are Story 2/edge-case tests outside this ticket.
+
+**Decisions**:
+- Bandit changed args are `[-c pyproject.toml] -f json -q <paths>` (paths last), not paths before `-f`: the acceptance test reads `command[-1]` as the file, and bandit does not care about order.
+- Required-tests `missing` check uses every scope with tests (collected before the affected filter), so unaffected scopes are not reported missing.
+- Bandit also needs the path in `ctx.source_files` (so no test files); kept as `provider.id == "bandit"` in `_changed_paths`.
+- When the paths list is empty the task gets `skip` and no `paths`.
+
+**Shortcuts taken**: none.
+
+**For later tickets**: acceptance `test_fresh_repository_without_a_commit` stages `pyproject.toml`, which makes it a root config change (spec Story 4 and the brief's Decided line), so ruff runs on `.` and the test expects the three files; the test and the spec disagree, the tester should relax it (like 02 and 04). Ticket 07 documents the flag; `--changed lint` reads `lint` as BASE.

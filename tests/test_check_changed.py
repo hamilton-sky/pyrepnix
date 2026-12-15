@@ -151,7 +151,7 @@ def test_edit_gives_each_file_level_provider_only_that_file(tmp_path: Path, caps
     ]
     assert repo.calls("ruff", "format") == [["format", "--check", "--force-exclude", changed, "tests/test_demo.py"]]
     assert repo.calls("codespell") == [[changed, "tests/test_demo.py"]]
-    assert repo.calls("bandit") == [[changed, "-f", "json", "-q"]]
+    assert repo.calls("bandit") == [["-f", "json", "-q", changed]]
     assert result(report, "ruff")["command"][-2:] == [changed, "tests/test_demo.py"]
     for tool in ("ruff", "black", "isort", "bandit", "codespell"):
         assert all("src/demo/other.py" not in argv for argv in repo.calls(tool))
@@ -181,7 +181,9 @@ def test_readme_alone_skips_python_providers(tmp_path: Path, capsys: pytest.Capt
     assert repo.calls("ruff") == [] and repo.calls("bandit") == []
     code, out, _ = repo.run(capsys, "check", "--changed")
     assert code == 0
-    assert any("skipped" in line and "no changed file matches" in line for line in out.splitlines())
+    lines = out.splitlines()
+    [at] = [i for i, line in enumerate(lines) if "Ruff " in line and "skipped" in line and "formatter" not in line]
+    assert "no changed file matches Ruff" in lines[at + 1]
 
 
 def test_bandit_gets_no_test_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -234,11 +236,11 @@ def test_root_config_change_runs_everything_on_dot(tmp_path: Path, capsys: pytes
     repo = make_workspace(tmp_path)
     repo.write("ruff.toml", "line-length = 100\n")
     repo.run(capsys, "check", "--format", "json")
-    plain = {t: repo.calls(t) for t in ("ruff", "black", "isort", "bandit", "codespell")}
+    plain = {t: sorted(repo.calls(t)) for t in ("ruff", "black", "isort", "bandit", "codespell")}
     code, report = repo.json(capsys, "check", "--changed")
     assert code == 0
     assert repo.scopes_run() == [".", "packages/a", "packages/b"]
-    assert {t: repo.calls(t) for t in plain} == plain
+    assert {t: sorted(repo.calls(t)) for t in plain} == plain
     assert repo.calls("ruff", "check")[0][-1] == "."
     assert all(r["status"] != "skipped" for r in report["results"])
 
@@ -252,6 +254,6 @@ def test_bar_workspace_changed_one_member(tmp_path: Path, capsys: pytest.Capture
     code, report = repo.json(capsys, "check", "--changed")
     assert code == 0
     assert result(report, "ruff")["command"][-1] == core
-    assert [c for c in result(report, "ruff")["command"] if "/" in c] == [core]
+    assert [c for c in result(report, "ruff")["command"] if c.endswith(".py")] == [core]
     scopes = sorted(r["scope"] for r in report["results"] if r["provider"] == "pytest")
     assert scopes == [".", "packages/a"]

@@ -23,6 +23,22 @@ from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.repository.scopes import scope_of
 from pyrepnix.runners.command import run_command
 
+ROOT_CONFIG_FILES = frozenset(
+    {
+        "pyproject.toml",
+        "uv.lock",
+        "poetry.lock",
+        "pdm.lock",
+        "setup.cfg",
+        "tox.ini",
+        "ruff.toml",
+        ".ruff.toml",
+        "mypy.ini",
+        "pyrepnix.toml",
+        ".pre-commit-config.yaml",
+    }
+)
+
 
 @dataclass
 class HealthRun:
@@ -79,15 +95,35 @@ class Task:
     custom: CustomCheck | None = None
     unavailable: str | None = None
     scope: str | None = None
+    paths: list[str] | None = None
+    skip: str | None = None
+
+
+def _changed_paths(provider: Provider, ctx: RepositoryContext, kept: list[str]) -> list[str]:
+    suffixes = provider.file_types or ()
+    found = [p for p in kept if "*" in suffixes or p.endswith(suffixes)]
+    if provider.id == "bandit":
+        source = set(ctx.source_files)
+        found = [p for p in found if p in source]
+    return found
 
 
 def plan_tasks(
-    ctx: RepositoryContext, config: Config, only: str | Collection[str] | None = None
+    ctx: RepositoryContext,
+    config: Config,
+    only: str | Collection[str] | None = None,
+    changed: Collection[str] | None = None,
 ) -> tuple[list[Task], list[str]]:
     """Choose what to run. Returns the tasks and the required categories with no active provider.
 
     `only` is one category, several, or None for all. An empty collection selects nothing.
+    `changed` (paths relative to the root) narrows file-level providers and per-scope pytest to what changed,
+    unless a root config file is among them: then everything runs as without it.
     """
+    root_run = changed is None or any(p in ROOT_CONFIG_FILES for p in changed)
+    kept = sorted(p for p in changed if ctx.has_file(p)) if changed is not None else []
+    affected = {".", *(scope_of(p, ctx.scopes) for p in changed)} if changed is not None and not root_run else None
+    scoped_tests: set[str] = set()
     wanted: frozenset[str] | None = None if only is None else frozenset([only] if isinstance(only, str) else only)
     tasks: list[Task] = []
     covered: set[str] = set()
@@ -115,6 +151,9 @@ def plan_tasks(
         if workspace and provider.id == "pytest":
             for scope in ctx.scopes:
                 if scope.has_tests and config.mode(provider.category, scope.path) != "off":
+                    scoped_tests.add(scope.path)
+                    if affected is not None and scope.path not in affected:
+                        continue
                     tasks.append(
                         Task(
                             f"{provider.id}@{scope.path}",
@@ -127,7 +166,13 @@ def plan_tasks(
                         )
                     )
             continue
-        tasks.append(Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable))
+        task = Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable)
+        if changed is not None and not root_run and provider.file_types is not None:
+            task.paths = _changed_paths(provider, ctx, kept)
+            if not task.paths:
+                task.paths = None
+                task.skip = f"no changed file matches {provider.name}"
+        tasks.append(task)
     for custom in config.custom_checks:
         if config.mode(custom.category) == "off" or (wanted is not None and custom.category not in wanted):
             continue
@@ -136,7 +181,6 @@ def plan_tasks(
     missing = [
         c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (wanted is None or c in wanted)
     ]
-    scoped_tests = {t.scope for t in tasks if t.scope is not None}
     for scope in ctx.scopes:
         for category in CATEGORY_IDS:
             if config.scope_modes.get(scope.path, {}).get(category) != "required":
@@ -173,6 +217,8 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> H
     provider = _provider_id(task)
     if task.unavailable:
         return HealthResult(provider, task.name, task.category, "error", message=task.unavailable, scope=task.scope)
+    if task.skip:
+        return HealthResult(provider, task.name, task.category, "skipped", message=task.skip, scope=task.scope)
     task_tmp = tmp / re.sub(r"[^\w.-]", "_", task.id)
     task_tmp.mkdir(parents=True, exist_ok=True)
     try:
@@ -180,7 +226,7 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> H
             outcome = _run_custom(task.custom, ctx, timeout)
         else:
             assert task.provider is not None and task.provider.run is not None and task.command is not None
-            outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp, task.scope))
+            outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp, task.scope, task.paths))
     except Exception as error:  # a broken parser must not take down the whole run
         outcome = Outcome(error=f"{task.name} failed unexpectedly: {error!r}")
     duration = sum(c.duration_ms for c in outcome.commands)
@@ -226,8 +272,9 @@ def run_check(
     config: Config,
     only: str | Collection[str] | None = None,
     use_baseline: bool = True,
+    changed: Collection[str] | None = None,
 ) -> HealthRun:
-    tasks, missing = plan_tasks(ctx, config, only)
+    tasks, missing = plan_tasks(ctx, config, only, changed)
     with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp, ThreadPoolExecutor(max_workers=config.jobs) as pool:
         results = list(pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks))
     order = {c: i for i, c in enumerate(CATEGORY_IDS)}
