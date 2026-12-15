@@ -1,0 +1,52 @@
+# Add `check --changed [BASE]`: narrow file-level providers and per-scope pytest
+
+Type: task
+Status: open
+Blocked by: 03, 04, 05
+Test first: yes
+Level: 3
+Story: changed
+Acceptance: python -m pytest plans/scopes-and-changed/acceptance/test_story_4_check_only_what_changed.py -q
+Touches: src/pyrepnix/check.py, src/pyrepnix/providers/base.py, src/pyrepnix/providers/catalog.py, src/pyrepnix/cli.py, tests/test_check_changed.py
+
+Uses `changed_files`/`ChangedFilesError` from ticket 05, the per-scope pytest tasks and `RunInput.scope` from ticket 03, and the `skipped` message display from ticket 04.
+
+- `src/pyrepnix/providers/base.py`: `Provider.file_types: tuple[str, ...] | None = None` (None: whole-program; a tuple of suffixes; `("*",)`: any file) and `RunInput.paths: list[str] | None = None`.
+- `src/pyrepnix/providers/catalog.py`: when `inp.paths` is set, the file-level providers use it in place of their folder targets: `ruff` → `check --output-format json --no-fix --exit-zero --force-exclude <paths>`; `ruff-format` → `format --check --force-exclude <paths>`; `black` → `--check <paths>`; `isort` → `--check-only --filter-files <paths>`; `bandit` → its config args, `<paths>`, `-f json -q` (no `-r`); `codespell` → `<paths>`. Set `file_types` to `(".py", ".pyi")` on ruff, ruff-format, black and isort, `(".py",)` on bandit and `("*",)` on codespell; no other provider gets `file_types`. Without `paths` every command stays exactly as today. A small extension of `simple` (for example an optional `changed_args(ctx, paths)` callable) is fine; keep the existing `args(ctx)` lambdas.
+- `src/pyrepnix/check.py`: `ROOT_CONFIG_FILES` (the eleven names in spec.md § Story 4). `run_check(..., changed: Collection[str] | None = None)` passes it to `plan_tasks`. With `changed` set and no root config file changed: keep the paths where `ctx.has_file(path)`; a task whose provider has `file_types` gets `Task.paths` = the kept paths matching its suffixes (bandit: also in `ctx.source_files`), sorted, or, when none match, `Task.skip = "no changed file matches <provider name>"`, which `_execute` turns into a `skipped` `HealthResult` without running anything (an `unavailable` error still wins). When any changed path (kept or deleted) is in `ROOT_CONFIG_FILES`, the run is a root config run: every scope is affected and the file-level tasks get no `paths` and no `skip`, so they run on `.` exactly as without `--changed` (brief, Decided). Otherwise the affected scopes are `.` plus `scope_of(path)` of each changed path; per-scope pytest tasks outside the affected scopes are not planned. A skipped provider still counts as covering its categories. Whole-program providers and the baseline logic are untouched. `_execute` passes `paths=task.paths` into `RunInput`.
+- `src/pyrepnix/cli.py`: `check --changed [BASE]` (`nargs="?"`, `const=""`, default None; an empty BASE means no base). Reject `--changed` with `--write-baseline` or `--prune-baseline` through `parser.error` (exit 2; brief, Decided). Call `changed_files(root, base or None, float(config.timeout_seconds))` after the `is_python` check; on `ChangedFilesError` print `pyrepnix: <message>` to stderr and return 2. Pass the list to `run_check`.
+
+Level 3: it changes what the gate runs and reaches git with user input (through ticket 05's checks), and a partial run must never rewrite the baseline.
+
+## Not in this ticket
+
+- `fix --changed` and selecting pytest tests by changed files (not in scope).
+- README and CHANGELOG (ticket 07).
+
+## Done when
+
+- `tests/test_check_changed.py` (new) builds a git repository in `tmp_path` with the `Repo` helper (commit everything, `.venv/` in `.gitignore`; skip the module when `shutil.which("git")` is None) and argv-logging fake tools, and proves: on the single-package fixture an edit to `src/demo/__init__.py` gives ruff, ruff-format and codespell commands naming only that file (ruff with `--force-exclude`), a changed `README.md` alone makes ruff `skipped` with its message in JSON and text, bandit gets no test file, and a deleted file is passed to nothing; without `--changed` every command is unchanged; `--changed` with `--write-baseline` and with `--prune-baseline` exits 2; `--changed -x`, `--changed=nope` and a non-git folder exit 2 with `pyrepnix:` on stderr; a changed root `ruff.toml` in a workspace runs pytest in every scope and runs ruff, ruff-format and codespell on `.` with the same argv as without `--changed`.
+- The bar test `test_bar_workspace_changed_one_member` in the same file: on a uv workspace fixture with members `packages/a` and `packages/b`, `audit --format json` lists 3 scopes; after committing and then editing the fixture's member module (new in the tmp fixture: packages/a/src/a/core.py), `check --changed --format json` exits 0, its `ruff` result's `command` ends with that one path and names no other file, and its `pytest` results have scopes `.` (only when the root has tests) and `packages/a`, none with `packages/b`. `python -m pytest tests/test_check_changed.py -q -k bar` prints `1 passed`.
+- `python -m pyrepnix check --help` lists `--changed`.
+- All existing tests still pass: `python -m pytest -q`.
+
+```check
+$ python -m pytest tests/test_check_changed.py -q
+prints passed
+needs git on the PATH
+$ python -m pytest tests/test_check_changed.py -q -k bar
+prints 1 passed
+needs git on the PATH
+$ python -m pyrepnix check --help
+prints --changed
+$ python -m pytest -q
+prints passed
+```
+
+## Reference
+
+- spec.md § Story 4, § Edge cases, § Decisions (Root config change, `--changed` with baseline writing, Explicit files and tool excludes), § Interfaces
+- map.md § Decisions so far (Ruff, isort, Black, Bandit and codespell explicit-file handling)
+- `src/pyrepnix/check.py` (`plan_tasks`, `_execute`, `run_check`), `src/pyrepnix/providers/catalog.py` (`simple`, `_bandit_args`, the six provider entries), `src/pyrepnix/cli.py` (`build_parser`, `main`), `src/pyrepnix/repository/changes.py` (new, from ticket 05)
+
+## Answer
