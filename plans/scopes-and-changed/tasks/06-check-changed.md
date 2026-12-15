@@ -1,7 +1,7 @@
 # Add `check --changed [BASE]`: narrow file-level providers and per-scope pytest
 
 Type: task
-Status: resolved
+Status: open
 Blocked by: 03, 04, 05
 Test first: yes
 Level: 3
@@ -69,3 +69,32 @@ prints passed
 **Shortcuts taken**: none.
 
 **For later tickets**: acceptance `test_fresh_repository_without_a_commit` stages `pyproject.toml`, which makes it a root config change (spec Story 4 and the brief's Decided line), so ruff runs on `.` and the test expects the three files; the test and the spec disagree, the tester should relax it (like 02 and 04). Ticket 07 documents the flag; `--changed lint` reads `lint` as BASE.
+
+## Review findings (round 1, acceptance tests)
+
+the acceptance tests this ticket's `Acceptance:` line maps to it fail: `python -m pytest plans/scopes-and-changed/acceptance/test_story_4_check_only_what_changed.py -q`. the tester wrote them from spec.md, so make them pass; you cannot change them. if one asks for something spec.md does not say, add `## Ask: po` naming the test and the spec line, and stop. the last lines:
+
+..................................F.                                     [100%]
+=================================== FAILURES ===================================
+____________________ test_fresh_repository_without_a_commit ____________________
+
+single = <helpers.Repo object at 0x7f48ddad29f0>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f48ddb4dd50>
+
+    def test_fresh_repository_without_a_commit(single, capsys) -> None:
+        single.git_init(commit=False)
+        single.git("add", "pyproject.toml", "src/solo/core.py")  # staged; the rest stays untracked
+        code, report = changed_run(single, capsys)
+        assert code == 0
+        [check] = tool_calls(single, "ruff", "check")
+>       assert sorted(file_args(check)) == ["src/solo/__init__.py", "src/solo/core.py", "tests/test_solo.py"]
+E       AssertionError: assert ['.'] == ['src/solo/__...test_solo.py']
+E         
+E         At index 0 diff: '.' != 'src/solo/__init__.py'
+E         Right contains 2 more items, first extra item: 'src/solo/core.py'
+E         Use -v to get more diff
+
+plans/scopes-and-changed/acceptance/test_story_4_check_only_what_changed.py:366: AssertionError
+=========================== short test summary info ============================
+FAILED plans/scopes-and-changed/acceptance/test_story_4_check_only_what_changed.py::test_fresh_repository_without_a_commit
+1 failed, 35 passed in 5.33s
