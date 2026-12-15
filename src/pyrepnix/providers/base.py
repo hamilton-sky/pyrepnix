@@ -75,6 +75,8 @@ class Provider:
     """Arguments appended to the resolved command to fix problems in place (`pyrepnix fix`)."""
     fixer_ok: tuple[int, ...] = (0,)
     """Exit codes that mean the fixer ran."""
+    fix_targets: Callable[[RepositoryContext], list[str]] | None = None
+    """Paths appended after `fixer`, when they depend on the repository."""
 
     @property
     def categories(self) -> tuple[str, ...]:

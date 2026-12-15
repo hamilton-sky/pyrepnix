@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
+import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from pyrepnix.core.models import Finding
 from pyrepnix.providers import normalizers as n
-from pyrepnix.providers.base import Outcome, Provider, RunInput
-from pyrepnix.providers.targets import all_targets, source_targets
+from pyrepnix.providers.base import Outcome, Provider, RunInput, usage_text
+from pyrepnix.providers.targets import all_targets, ruff_targets, source_targets
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.runners.command import CommandResult, run_command
 
@@ -104,8 +107,10 @@ RUFF_FORMAT_PATTERNS = (
 # --- providers with custom runners -----------------------------------------------------------
 
 
-def _pytest(inp: RunInput) -> Outcome:
-    result = _exec(inp, ["-q", "-rfE", "--no-header", "-p", "no:cacheprovider", "--color=no"])
+PYTEST_ARGS = ["-q", "-rfE", "--no-header", "-p", "no:cacheprovider", "--color=no"]
+
+
+def _pytest_outcome(result: CommandResult, root: Path) -> Outcome:
     error = _failed_to_run(result, "pytest")
     if error:
         return Outcome(error=error, commands=[result])
@@ -114,7 +119,7 @@ def _pytest(inp: RunInput) -> Outcome:
     if result.exit_code == 5:
         return Outcome(warning="pytest collected no tests.", commands=[result])
     if result.exit_code == 1:
-        findings = n.pytest(result.stdout, str(inp.ctx.root)) or n.generic_failure(
+        findings = n.pytest(result.stdout, str(root)) or n.generic_failure(
             "pytest", "tests", result.output, "pytest reported failing tests."
         )
         for finding in findings:
@@ -123,12 +128,34 @@ def _pytest(inp: RunInput) -> Outcome:
     return Outcome(error=f"pytest exited with code {result.exit_code}.\n{result.output[-2000:]}", commands=[result])
 
 
+def _pytest(inp: RunInput) -> Outcome:
+    return _pytest_outcome(_exec(inp, PYTEST_ARGS), inp.ctx.root)
+
+
+def _coverage_run(inp: RunInput) -> tuple[CommandResult, dict[str, str]]:
+    env = {"COVERAGE_FILE": str(inp.tmp / ".coverage")}
+    run = run_command([*inp.command, "run", "-m", "pytest", *PYTEST_ARGS], inp.ctx.root, inp.timeout, env)
+    return run, env
+
+
 def _coverage(inp: RunInput) -> Outcome:
-    data_file = str(inp.tmp / ".coverage")
-    env = {"COVERAGE_FILE": data_file}
-    run = run_command(
-        [*inp.command, "run", "-m", "pytest", "-q", "-p", "no:cacheprovider"], inp.ctx.root, inp.timeout, env
-    )
+    run, env = _coverage_run(inp)
+    return _coverage_report(inp, run, env)
+
+
+def coverage_with_tests(inp: RunInput) -> tuple[Outcome, Outcome]:
+    """Run the suite once under coverage and read both results from it: (tests, coverage).
+
+    pytest and coverage.py would otherwise each run the whole suite, doubling `check` on a slow one.
+    """
+    run, env = _coverage_run(inp)
+    tests = _pytest_outcome(run, inp.ctx.root)
+    if tests.error and run.spawn_error:
+        tests.error = tests.error.replace("pytest could not start", "coverage could not start")
+    return tests, _coverage_report(inp, run, env)
+
+
+def _coverage_report(inp: RunInput, run: CommandResult, env: dict[str, str]) -> Outcome:
     error = _failed_to_run(run, "coverage")
     if error:
         return Outcome(error=error, commands=[run])
@@ -161,6 +188,102 @@ def _coverage(inp: RunInput) -> Outcome:
             )
         )
     return Outcome(findings=findings, commands=[run, report])
+
+
+# --- unittest (standard library) ---------------------------------------------------------------
+
+UNITTEST_INVOCATION = re.compile(r"-m\s+unittest\b(?P<args>[^\n;&|)]*)")
+
+
+def _uses_pytest(ctx: RepositoryContext) -> bool:
+    return (
+        ctx.declares("pytest")
+        or "pytest" in ctx.tool
+        or ctx.has_file("pytest.ini")
+        or ctx.setup_cfg.has_section("tool:pytest")
+        or ctx.tox_ini.has_section("pytest")
+        or bool(re.search(r"\bpytest\b", usage_text(ctx)))
+    )
+
+
+def _imports_unittest(ctx: RepositoryContext, cfg: object = None) -> bool:
+    for rel in ctx.test_files[:50]:
+        try:
+            head = (ctx.root / rel).read_text(encoding="utf-8", errors="replace")[:4000]
+        except OSError:
+            continue
+        if re.search(r"^\s*(import unittest|from unittest\b)", head, re.MULTILINE):
+            return True
+    return False
+
+
+def unittest_suites(ctx: RepositoryContext) -> list[list[str]]:
+    """The `discover` arguments the project's automation uses, e.g. `-s tests/py`; one run per start dir."""
+    suites: list[list[str]] = []
+    for match in UNITTEST_INVOCATION.finditer(usage_text(ctx)):
+        try:
+            words = shlex.split(match.group("args"))
+        except ValueError:
+            words = match.group("args").split()
+        if not words or words[0] != "discover":
+            continue
+        start, top, i = None, None, 1
+        while i < len(words):
+            word = words[i]
+            if word in ("-s", "--start-directory", "-t", "--top-level-directory") and i + 1 < len(words):
+                if word in ("-s", "--start-directory"):
+                    start = words[i + 1]
+                else:
+                    top = words[i + 1]
+                i += 2
+                continue
+            if word in ("-p", "--pattern", "-k") and i + 1 < len(words):
+                i += 2  # a pattern narrows the run to some tests; pyrepnix runs them all
+                continue
+            if not word.startswith("-") and start is None:
+                start = word
+            i += 1
+        if start is None or not (ctx.root / start).is_dir():
+            continue
+        args = ["-s", start, *(["-t", top] if top else [])]
+        if args not in suites:
+            suites.append(args)
+    return suites or [[]]
+
+
+def _python(ctx: RepositoryContext) -> str:
+    for name in ("python", "python3"):
+        if ctx.venv_bin is not None:
+            for candidate in (name, f"{name}.exe"):
+                if (ctx.venv_bin / candidate).is_file():
+                    return str(ctx.venv_bin / candidate)
+    return shutil.which("python3") or shutil.which("python") or sys.executable
+
+
+def _unittest(inp: RunInput) -> Outcome:
+    findings: list[Finding] = []
+    commands: list[CommandResult] = []
+    warning = None
+    for suite in unittest_suites(inp.ctx):
+        result = run_command([_python(inp.ctx), "-m", "unittest", "discover", *suite], inp.ctx.root, inp.timeout)
+        commands.append(result)
+        error = _failed_to_run(result, "unittest")
+        if error:
+            return Outcome(error=error, findings=findings, commands=commands)
+        if result.exit_code == 5:  # Python 3.12+: no tests found
+            warning = f"unittest found no tests ({' '.join(suite) or 'from the repository root'})."
+            continue
+        if result.exit_code == 0:
+            continue
+        found = n.unittest(result.stderr, str(inp.ctx.root))
+        if result.exit_code != 1 and not found:
+            return Outcome(
+                error=f"unittest exited with code {result.exit_code}.\n{result.output[-2000:]}",
+                findings=findings,
+                commands=commands,
+            )
+        findings.extend(found or n.generic_failure("unittest", "tests", result.output, "unittest reported failures."))
+    return Outcome(findings=findings, warning=None if findings else warning, commands=commands)
 
 
 def _pip_licenses(inp: RunInput) -> Outcome:
@@ -331,9 +454,12 @@ PROVIDERS: tuple[Provider, ...] = (
         description="Finds bugs and risky or inconsistent code with hundreds of fast lint rules.",
         docs="https://docs.astral.sh/ruff/linter/",
         run=simple(
-            "Ruff", lambda ctx: ["check", "--output-format", "json", "--no-fix", "--exit-zero", "."], n.ruff_check
+            "Ruff",
+            lambda ctx: ["check", "--output-format", "json", "--no-fix", "--exit-zero", *ruff_targets(ctx)],
+            n.ruff_check,
         ),
-        fixer=("check", "--fix", "."),
+        fixer=("check", "--fix"),
+        fix_targets=ruff_targets,
         fixer_ok=(0, 1),
         tool_sections=("ruff",),
         config_files=("ruff.toml", ".ruff.toml"),
@@ -443,6 +569,19 @@ PROVIDERS: tuple[Provider, ...] = (
         ini_sections=(("setup.cfg", "tool:pytest"), ("tox.ini", "pytest")),
         zero_config=True,
         priority="baseline",
+    ),
+    Provider(
+        id="unittest",
+        name="unittest",
+        category="tests",
+        packages=(),
+        binary=None,
+        description="Runs a standard-library unittest suite with `python -m unittest discover`.",
+        docs="https://docs.python.org/3/library/unittest.html",
+        run=_unittest,
+        usage=r"-m\s+unittest\b",
+        configured_check=_imports_unittest,
+        applies=lambda ctx: ctx.is_python and bool(ctx.test_files) and not _uses_pytest(ctx),
     ),
     # coverage
     Provider(

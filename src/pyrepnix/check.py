@@ -16,7 +16,7 @@ from pyrepnix.config.settings import Config, CustomCheck
 from pyrepnix.core.categories import CATEGORY_IDS
 from pyrepnix.core.models import Finding, HealthResult, severity_at_least
 from pyrepnix.providers.base import Outcome, Provider, RunInput, detect, install_hint, resolve_command
-from pyrepnix.providers.catalog import PROVIDERS
+from pyrepnix.providers.catalog import PROVIDERS, coverage_with_tests
 from pyrepnix.providers.normalizers import generic_failure
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.runners.command import run_command
@@ -76,6 +76,8 @@ class Task:
     command: list[str] | None = None
     custom: CustomCheck | None = None
     unavailable: str | None = None
+    tests: Task | None = None
+    """The pytest task whose run this coverage task shares (one suite run, two results)."""
 
 
 def plan_tasks(
@@ -113,10 +115,21 @@ def plan_tasks(
             continue
         covered.add(custom.category)
         tasks.append(Task(custom.id, custom.name, custom.category, custom=custom))
+    tasks = _share_test_run(tasks)
     missing = [
         c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (wanted is None or c in wanted)
     ]
     return tasks, missing
+
+
+def _share_test_run(tasks: list[Task]) -> list[Task]:
+    """pytest and coverage.py both run the suite; when both are planned, run it once under coverage."""
+    by_id = {t.id: t for t in tasks}
+    pytest, coverage = by_id.get("pytest"), by_id.get("coverage")
+    if pytest is None or coverage is None or pytest.unavailable or coverage.unavailable:
+        return tasks
+    coverage.tests = pytest
+    return [t for t in tasks if t is not pytest]
 
 
 def _run_custom(custom: CustomCheck, ctx: RepositoryContext, timeout: float) -> Outcome:
@@ -135,20 +148,33 @@ def _run_custom(custom: CustomCheck, ctx: RepositoryContext, timeout: float) -> 
     return Outcome(findings=[finding], commands=[result])
 
 
-def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> HealthResult:
+def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> list[HealthResult]:
     timeout = float(config.timeout_seconds)
     if task.unavailable:
-        return HealthResult(task.id, task.name, task.category, "error", message=task.unavailable)
+        return [HealthResult(task.id, task.name, task.category, "error", message=task.unavailable)]
     task_tmp = tmp / task.id
     task_tmp.mkdir(parents=True, exist_ok=True)
+    tests_outcome: Outcome | None = None
     try:
         if task.custom is not None:
             outcome = _run_custom(task.custom, ctx, timeout)
+        elif task.tests is not None:
+            assert task.command is not None
+            tests_outcome, outcome = coverage_with_tests(RunInput(ctx, config, task.command, timeout, task_tmp))
         else:
             assert task.provider is not None and task.provider.run is not None and task.command is not None
             outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp))
     except Exception as error:  # a broken parser must not take down the whole run
         outcome = Outcome(error=f"{task.name} failed unexpectedly: {error!r}")
+        if task.tests is not None:
+            tests_outcome = Outcome(error=f"{task.tests.name} failed unexpectedly: {error!r}")
+    results = [_result(task, outcome, config)]
+    if task.tests is not None and tests_outcome is not None:
+        results.insert(0, _result(task.tests, tests_outcome, config))
+    return results
+
+
+def _result(task: Task, outcome: Outcome, config: Config) -> HealthResult:
     duration = sum(c.duration_ms for c in outcome.commands)
     command = outcome.commands[0].args if outcome.commands else None
     for finding in outcome.findings:
@@ -178,7 +204,7 @@ def run_check(
 ) -> HealthRun:
     tasks, missing = plan_tasks(ctx, config, only)
     with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp, ThreadPoolExecutor(max_workers=config.jobs) as pool:
-        results = list(pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks))
+        results = [r for batch in pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks) for r in batch]
     order = {c: i for i, c in enumerate(CATEGORY_IDS)}
     results.sort(key=lambda r: (order.get(r.category, 99), r.provider))
 

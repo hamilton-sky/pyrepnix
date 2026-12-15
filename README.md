@@ -70,7 +70,7 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | `types` | Type safety | mypy, Pyright |
 | `lint` | Linting | Ruff, Flake8, Pylint |
 | `format` | Formatting | Ruff formatter, Black, isort |
-| `tests` | Tests | pytest |
+| `tests` | Tests | pytest, unittest (standard library, when pytest is not used) |
 | `coverage` | Test coverage | coverage.py (with an optional minimum) |
 | `dead-code` | Unused code and dependencies | Vulture, deptry |
 | `duplication` | Repeated code | Pylint (`duplicate-code`) |
@@ -138,7 +138,7 @@ Or upload `pyrepnix check --format sarif --output pyrepnix.sarif` to GitHub code
 
 ## Security and trust
 
-pyrepnix itself makes no network calls and installs nothing unless you run `pyrepnix setup`. `setup` asks first (or needs `--yes`), only appends to `pyproject.toml` (existing bytes and `[tool.X]` sections are never rewritten), and recomputes a saved plan before applying it, so the commands run never come from the plan file. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest runs your tests, and coverage runs them again. Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
+pyrepnix itself makes no network calls and installs nothing unless you run `pyrepnix setup`. `setup` asks first (or needs `--yes`), only appends to `pyproject.toml` (existing bytes and `[tool.X]` sections are never rewritten), and recomputes a saved plan before applying it, so the commands run never come from the plan file. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest or unittest runs your tests (once: when coverage.py is active, the suite runs under coverage and both results come from that run). Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
 
 ## Development
 
