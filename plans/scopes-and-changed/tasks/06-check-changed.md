@@ -1,7 +1,7 @@
 # Add `check --changed [BASE]`: narrow file-level providers and per-scope pytest
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 03, 04, 05
 Test first: yes
 Level: 3
@@ -69,6 +69,8 @@ prints passed
 **Shortcuts taken**: none.
 
 **For later tickets**: acceptance `test_fresh_repository_without_a_commit` stages `pyproject.toml`, which makes it a root config change (spec Story 4 and the brief's Decided line), so ruff runs on `.` and the test expects the three files; the test and the spec disagree, the tester should relax it (like 02 and 04). Ticket 07 documents the flag; `--changed lint` reads `lint` as BASE.
+
+**Review fixes**: the one finding (acceptance `test_fresh_repository_without_a_commit`) was put to the po (`## Consulted (po)`): the test is wrong, since a staged or untracked `pyproject.toml` is a changed root config file and ruff must get `.`. The po ruled to keep the code and leave the test failing; the tester relaxes it. No code changed. Re-run: Story 4 acceptance file gives 35 passed, 1 failed (that test only); tests/test_check_changed.py 11 passed; `-k bar` 1 passed; full `python -m pytest -q` 158 passed; ruff and mypy clean.
 
 ## Review findings (round 1, acceptance tests)
 
