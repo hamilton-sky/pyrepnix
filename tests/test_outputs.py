@@ -119,8 +119,8 @@ def test_scoped_sarif_github_markdown(repo) -> None:
     [item] = json.loads(render_sarif(run_))["runs"][0]["results"]
     assert item["properties"] == {"scope": "pkg/a"}
     github = render_github(run_).splitlines()
-    assert any("title=ruff (lint%2C pkg/a)" in line for line in github)
-    assert any("title=pytest (tests%2C pkg/b)" in line for line in github)
+    assert any("title=ruff (lint, pkg/a)" in line for line in github)
+    assert any("title=pytest (tests, pkg/b)" in line for line in github)
     md = render_markdown(run_)
     assert "| Category | Provider | Scope | Status | Findings |" in md
     assert "| Linting | Ruff | pkg/a | fail | 1 |" in md and "| Type safety | Mypy |  | pass | 0 |" in md

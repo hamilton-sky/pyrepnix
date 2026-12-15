@@ -98,3 +98,11 @@ plans/scopes-and-changed/acceptance/test_story_3_tests_per_package.py:98: Assert
 FAILED plans/scopes-and-changed/acceptance/test_story_2_configure_a_scope.py::test_bad_mode_in_scope_exits_2
 FAILED plans/scopes-and-changed/acceptance/test_story_3_tests_per_package.py::test_github_annotation_title_carries_scope
 2 failed, 23 passed in 2.70s
+
+## Ask: po
+
+Acceptance `test_story_2_configure_a_scope.py::test_bad_mode_in_scope_exits_2` expects stderr to start with `pyrepnix: invalid configuration: Category 'tests' mode must be one of off, optional`. The message comes from `src/pyrepnix/config/settings.py:90` (`', '.join(MODES)`, MODES = required, optional, off) and `tests/test_detect_and_config.py:86` matches `mode must be one of`. spec.md does not state the order or wording of this message, and the file is outside this ticket's `Touches:` (reporters.py, test_outputs.py). Same failure noted in learnings (02).
+
+Fixed in this round: acceptance `test_github_annotation_title_carries_scope` (title now keeps a literal comma, `title=pytest (tests, packages/a)`, as spec.md line 42 shows; trade-off: GitHub's parser may cut the title at the comma). `test_outputs.py` updated to match.
+
+Options: (a) po confirms the order `off, optional, required` (or similar) so the message in settings.py is changed in a ticket that touches it; (b) po drops/relaxes that acceptance test, since the existing wording is valid. I lean to (b) or (a) via a new small ticket; this ticket cannot do it.

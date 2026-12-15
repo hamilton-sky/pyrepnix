@@ -257,15 +257,16 @@ def _escape_data(value: str) -> str:
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def _escape_prop(value: str) -> str:
-    return _escape_data(value).replace(":", "%3A").replace(",", "%2C")
+def _escape_prop(value: str, keep_comma: bool = False) -> str:
+    escaped = _escape_data(value).replace(":", "%3A")
+    return escaped if keep_comma else escaped.replace(",", "%2C")
 
 
 def render_github(run: HealthRun) -> str:
     lines = []
     for result in run.results:
         if result.status == "error":
-            title = _escape_prop(f"{result.name} ({_with_scope(result.category, result.scope)})")
+            title = _escape_prop(f"{result.name} ({_with_scope(result.category, result.scope)})", keep_comma=True)
             lines.append(
                 f"::error title={title}::{_escape_data(result.message or result.name + ' could not complete.')}"
             )
@@ -273,7 +274,9 @@ def render_github(run: HealthRun) -> str:
             level = "error" if f.severity == "error" else "warning" if f.severity == "warning" else "notice"
             title = f"{f.provider} ({_with_scope(f.category, f.scope)})"
             props = [("file", f.file), ("line", f.line), ("col", f.column), ("title", title)]
-            text = ",".join(f"{k}={_escape_prop(str(v))}" for k, v in props if v not in (None, ""))
+            text = ",".join(
+                f"{k}={_escape_prop(str(v), keep_comma=k == 'title')}" for k, v in props if v not in (None, "")
+            )
             lines.append(f"::{level} {text}::{_escape_data(f.message)}")
     return "\n".join(lines)
 
