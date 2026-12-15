@@ -1,7 +1,7 @@
 # Run pytest per scope and attribute results and findings to scopes
 
 Type: task
-Status: resolved
+Status: open
 Blocked by: 01, 02
 Test first: yes
 Level: 3
@@ -61,3 +61,9 @@ prints passed
 **Shortcuts taken**: none known. Limits: `pyrepnix fix` still gates fixers on repo-wide mode only; a workspace with no scope having tests plans no pytest task (formerly one run that warned).
 
 **For later tickets**: ticket 04 renders `scope` and `<category>@<scope>` missing entries; JSON already carries them. Ticket 06 builds on `RunInput.scope`/`cwd` and `Task.scope`; per-scope task ids contain `/` and `@`.
+
+## Review findings (round 1, floor guard)
+
+floor guard: the diff weakens the bar instead of meeting it
+suppress: src/pyrepnix/check.py: status,  # type: ignore[arg-type]
+if a finding is intended, the ticket needs a line like: Floor: allow <category>
