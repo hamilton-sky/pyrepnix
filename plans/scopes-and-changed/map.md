@@ -35,3 +35,4 @@ pyrepnix knows about workspace scopes. `detect_repository` finds the root scope 
 ## Open questions
 
 - none. The two earlier questions (root config change, `--changed` with baseline writing) are answered by the brief's Decided lines, recorded above.
+- 01 — `scopes.py` holds `Scope`, `detect_scopes`, `scope_of`; `ctx.scopes` filled by `detect_repository`; audit JSON `scopes` and text `Scopes:` line added.

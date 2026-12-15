@@ -1,7 +1,7 @@
 # Detect workspace scopes and list them in audit
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: —
 Test first: yes
 Level: 2
@@ -50,3 +50,9 @@ prints passed
 - map.md § Decisions so far (uv workspace docs)
 
 ## Answer
+
+- **Built**: `src/pyrepnix/repository/scopes.py` (new: `Scope`, `detect_scopes`, `scope_of`), `detect.py` (`RepositoryContext.scopes`, filled in `detect_repository`, diagnostics appended), `audit.py` (`"scopes"` in `to_dict`), `reporters.py` (`Scopes:` line after `Roles:`), `tests/test_scopes.py` (new, 10 tests).
+- **Proof**: `python -m pytest tests/test_scopes.py -q` -> 10 passed. `python -m pyrepnix audit --format json` on pyrepnix -> scopes `[{'path': '.', 'name': 'pyrepnix', 'hasTests': True}]`. `python -m pytest -q` -> 122 passed. Story 1 acceptance -> 9 passed. ruff check, ruff format --check, mypy clean. Test-first commit 8e65e5f failed at collection (module missing).
+- **Decisions**: a non-dict/bad `members`/`exclude` falls back to the walk with the diagnostic; the diagnostic text is exactly as in the ticket. Members without `pyproject.toml` are dropped in workspace mode. `scope_of` is a plain prefix match on `scope.path + "/"`.
+- **Shortcuts taken**: none.
+- **For later tickets**: `scopes.py` does not import `detect` (cycle). `Scope.has_tests` is false for `.` when all tests live in members. The text audit always prints a `Scopes:` line, even with only `.`.

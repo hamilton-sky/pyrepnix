@@ -134,6 +134,7 @@ class AuditReport:
                 "ci": "github-actions" if self.ctx.has_ci else None,
                 "diagnostics": self.ctx.diagnostics,
             },
+            "scopes": [{"path": s.path, "name": s.name, "hasTests": s.has_tests} for s in self.ctx.scopes],
             "categories": [c.to_dict() for c in self.categories],
         }
 

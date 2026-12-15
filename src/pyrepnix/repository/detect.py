@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pyrepnix.repository.scopes import Scope, detect_scopes
 from pyrepnix.repository.toml import TOMLDecodeError, load_toml
 
 IGNORED_DIRS = {
@@ -71,6 +72,7 @@ class RepositoryContext:
     setup_cfg: configparser.ConfigParser
     tox_ini: configparser.ConfigParser
     diagnostics: list[str] = field(default_factory=list)
+    scopes: list[Scope] = field(default_factory=list)
 
     @property
     def is_python(self) -> bool:
@@ -232,6 +234,8 @@ def detect_repository(root: Path) -> RepositoryContext:
     python_files = [f for f in files if f.endswith((".py", ".pyi"))]
     test_files = [f for f in python_files if _is_test_file(f)]
     source_files = [f for f in python_files if f not in set(test_files)]
+    scopes, scope_diagnostics = detect_scopes(root, pyproject, files, test_files)
+    diagnostics.extend(scope_diagnostics)
     frameworks = sorted({fw for dep, fw in WEB_FRAMEWORKS.items() if dep in deps})
     if "manage.py" in file_set and "django" not in frameworks:
         frameworks.append("django")
@@ -262,4 +266,5 @@ def detect_repository(root: Path) -> RepositoryContext:
         setup_cfg=_read_ini(root / "setup.cfg"),
         tox_ini=_read_ini(root / "tox.ini"),
         diagnostics=diagnostics,
+        scopes=scopes,
     )

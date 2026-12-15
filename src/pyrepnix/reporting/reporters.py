@@ -40,6 +40,7 @@ def render_audit(report: AuditReport, paint: Painter, details: bool = False) -> 
         + (f"   Frameworks: {', '.join(ctx.frameworks)}" if ctx.frameworks else "")
         + f"   Python files: {len(ctx.source_files)} source, {len(ctx.test_files)} test"
         + ("   CI: GitHub Actions" if ctx.has_ci else ""),
+        "Scopes: " + ", ".join(f"{s.path} ({s.name})" for s in ctx.scopes),
     ]
     for diagnostic in ctx.diagnostics:
         lines.append(paint(f"warning: {diagnostic}", "yellow"))
