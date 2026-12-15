@@ -1,0 +1,116 @@
+name: publish
+
+# Publishes pyrepnix to PyPI, two ways (mirrors feature-flow's release.yml):
+# - on a merge to main that changes src/pyrepnix/__init__.py, when no tag v<__version__> exists yet:
+#   it builds, publishes, then creates that tag on the merged commit;
+# - when a version tag (v0.1.0, v0.2.0, ...) is pushed by hand.
+# A tag this workflow creates uses GITHUB_TOKEN, which starts no new run, so nothing is published twice.
+# PyPI trusts this workflow through a trusted publisher (owner hamilton-sky, repository
+# pyrepnix, workflow publish.yml, environment pypi), so no token is stored anywhere.
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: ["src/pyrepnix/__init__.py"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build and test the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      tag: ${{ steps.decide.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Decide whether to release
+        id: decide
+        run: |
+          version="$(PYTHONPATH=src python -c 'import pyrepnix; print(pyrepnix.__version__)')"
+          tag="v${version}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            if [ "${GITHUB_REF_NAME}" != "${tag}" ]; then
+              echo "tag ${GITHUB_REF_NAME} does not match __version__ ${version} in src/pyrepnix/__init__.py"
+              exit 1
+            fi
+            echo "release=tag" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --tags origin "refs/tags/${tag}" > /dev/null; then
+            echo "${tag} already exists: nothing to release"
+            echo "release=none" >> "$GITHUB_OUTPUT"
+          else
+            echo "${tag} does not exist yet: releasing ${version} from ${GITHUB_SHA}"
+            echo "release=merge" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the wheel and the sdist
+        if: steps.decide.outputs.release != 'none'
+        run: |
+          python -m pip install build
+          python -m build --outdir dist
+
+      - name: Install the wheel in a fresh virtual environment and run it
+        if: steps.decide.outputs.release != 'none'
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          cd "$(mktemp -d)"
+          test "$(/tmp/smoke/bin/pyrepnix --version)" = "pyrepnix ${TAG#v}" || { echo "installed version does not match ${TAG}"; exit 1; }
+          /tmp/smoke/bin/pyrepnix categories > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        if: steps.decide.outputs.release != 'none'
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: publish to PyPI
+    needs: build
+    if: needs.build.outputs.release != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pyrepnix/
+    permissions:
+      id-token: write  # the trusted publisher login
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true  # a version already on PyPI (published before its tag) still gets its tag below
+
+  tag:
+    name: tag the released commit
+    needs: [build, publish]
+    if: needs.build.outputs.release == 'merge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write  # create the tag
+    steps:
+      - name: Create the version tag on the merged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${GITHUB_SHA}"
