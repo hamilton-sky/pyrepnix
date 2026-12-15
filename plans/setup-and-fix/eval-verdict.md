@@ -2,16 +2,16 @@
 
 Fill in after the run, then run `feature-flow eval setup-and-fix` again. One answer after each colon.
 
-plan: (right | partly | wrong: did the tickets build what you wanted?)
-hand-fixes: (how many changes you made by hand after DONE, 0 if none)
-would-use-again: (yes | no)
-minutes-of-your-time: (roughly, answering questions and reviewing)
-note: 
+plan: right
+hand-fixes: 0
+would-use-again: yes
+minutes-of-your-time: 10
+note: Ran with the subagent launcher in a cloud container. The 04 test-first stop came only from the handoff moving the ticket start.
 
 ## Catches
 
 Each check that sent work back. Answer real (a true problem) or false (a false alarm).
 
-all VERDICT-FAIL 1: 
-04 TESTFIRST-FAIL 1: 
-accept ACCEPT-FAIL 1: 
+all VERDICT-FAIL 1: real
+04 TESTFIRST-FAIL 1: false
+accept ACCEPT-FAIL 1: real

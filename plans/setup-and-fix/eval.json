@@ -5,7 +5,7 @@
   "driver": "person",
   "feature": "setup-and-fix",
   "feature_flow": "0.55.0",
-  "generated": "2026-12-14T23:59:08Z",
+  "generated": "2026-12-15T00:27:07Z",
   "tickets": {
     "01": {
       "builds": 1,
@@ -223,7 +223,20 @@
     "stories": 1,
     "tickets": 7
   },
-  "verdict": null,
+  "verdict": {
+    "catches": {
+      "04 TESTFIRST-FAIL 1": "false",
+      "accept ACCEPT-FAIL 1": "real",
+      "all VERDICT-FAIL 1": "real"
+    },
+    "false_alarms": 1,
+    "hand_fixes": "0",
+    "minutes_of_your_time": "10",
+    "note": "Ran with the subagent launcher in a cloud container. The 04 test-first stop came only from the handoff moving the ticket start.",
+    "plan": "right",
+    "real_catches": 2,
+    "would_use_again": "yes"
+  },
   "wakes": {
     "by_reason": {
       "done": 1,
