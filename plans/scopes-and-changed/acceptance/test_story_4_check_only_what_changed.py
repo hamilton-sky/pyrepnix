@@ -363,7 +363,8 @@ def test_fresh_repository_without_a_commit(single, capsys) -> None:
     code, report = changed_run(single, capsys)
     assert code == 0
     [check] = tool_calls(single, "ruff", "check")
-    assert sorted(file_args(check)) == ["src/solo/__init__.py", "src/solo/core.py", "tests/test_solo.py"]
+    # pyproject.toml (staged) is a changed root config file, so ruff runs on `.` as without --changed.
+    assert file_args(check) == ["."]
     assert report["summary"]["exitCode"] == 0
     single.log.unlink(missing_ok=True)
     code, _, err = single.run(capsys, "check", "--changed", "HEAD")

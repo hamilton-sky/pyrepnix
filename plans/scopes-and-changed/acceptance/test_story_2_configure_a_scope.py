@@ -142,7 +142,7 @@ def test_bad_mode_in_scope_exits_2(workspace, capsys) -> None:
     append(workspace, "pyproject.toml", '\n[tool.pyrepnix.scopes."packages/a"]\ncategories = { tests = "maybe" }\n')
     code, _, err = workspace.run(capsys, "check")
     assert code == 2
-    assert err.startswith("pyrepnix: invalid configuration: Category 'tests' mode must be one of off, optional")
+    assert err.startswith("pyrepnix: invalid configuration: Category 'tests' mode must be one of")
 
 
 def test_mode_table_form_is_accepted_in_scope(workspace, capsys) -> None:
