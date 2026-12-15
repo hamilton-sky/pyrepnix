@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from pyrepnix.config.settings import ConfigError, parse_config
+from pyrepnix.cli import main
+from pyrepnix.config.settings import ConfigError, load_config, parse_config
 from pyrepnix.repository.detect import detect_repository
 
 
@@ -57,3 +60,56 @@ def test_config_values() -> None:
     assert config.mode("tests") == "required" and config.mode("lint") == "off" and config.mode("types") == "optional"
     assert config.jobs == 4 and config.coverage_min == 85
     assert config.custom_checks[0].command == ["python", "-c", "pass"]
+
+
+def test_scope_modes_parse_and_resolve() -> None:
+    config = parse_config(
+        {
+            "categories": {"tests": "required"},
+            "scopes": {
+                "packages/a": {"categories": {"tests": "off", "lint": {"mode": "required"}}},
+            },
+        }
+    )
+    assert config.mode("tests", "packages/a") == "off"
+    assert config.mode("lint", "packages/a") == "required"
+    assert config.mode("tests") == "required"
+    assert config.mode("tests", "packages/b") == "required"
+    assert config.mode("types", "packages/a") == "optional"
+
+
+def test_scope_config_is_strict() -> None:
+    with pytest.raises(ConfigError, match="Did you mean 'tests'"):
+        parse_config({"scopes": {"a": {"categories": {"test": "off"}}}})
+    with pytest.raises(ConfigError, match="Did you mean 'categories'"):
+        parse_config({"scopes": {"a": {"categorys": {}}}})
+    with pytest.raises(ConfigError, match="mode must be one of"):
+        parse_config({"scopes": {"a": {"categories": {"tests": "sometimes"}}}})
+
+
+def test_load_config_rejects_unknown_scope() -> None:
+    pyproject = {"tool": {"pyrepnix": {"scopes": {"packages/c": {"categories": {"tests": "off"}}}}}}
+    with pytest.raises(ConfigError, match=r"Unknown scope 'packages/c'\."):
+        load_config(Path("/nonexistent"), pyproject, scopes=[".", "packages/a"])
+    assert load_config(Path("/nonexistent"), pyproject).scope_modes == {"packages/c": {"tests": "off"}}
+
+
+def test_cli_rejects_unknown_scope(repo, capsys) -> None:
+    repo.write(
+        "pyproject.toml",
+        """
+        [project]
+        name = "demo"
+        version = "1"
+        [tool.uv.workspace]
+        members = ["packages/*"]
+        [tool.pyrepnix.scopes."packages/x"]
+        categories = { tests = "off" }
+        """,
+    )
+    repo.write("packages/a/pyproject.toml", '[project]\nname = "a"\nversion = "1"\n')
+    code = main(["--no-color", "-C", str(repo.root), "check"])
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "invalid configuration" in err
+    assert "Did you mean 'packages/a'?" in err
