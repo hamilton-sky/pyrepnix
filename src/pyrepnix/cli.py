@@ -15,6 +15,7 @@ from pyrepnix.core.categories import CATEGORY_IDS
 from pyrepnix.fix import run_fix
 from pyrepnix.reporting import reporters
 from pyrepnix.reporting.terminal import Painter, use_color
+from pyrepnix.repository.changes import ChangedFilesError, changed_files
 from pyrepnix.repository.detect import detect_repository
 from pyrepnix.setup import SetupError, apply_plan, build_plan, load_saved_plan
 
@@ -44,6 +45,14 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--format", choices=("text", "json", "sarif", "github", "markdown"), default="text")
     check.add_argument("--output", type=Path, help="write the formatted report to this file")
     check.add_argument("--only-new", action="store_true", help="show only findings that are not in the baseline")
+    check.add_argument(
+        "--changed",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="BASE",
+        help="check only the files changed in git (also those changed since BASE)",
+    )
     group = check.add_mutually_exclusive_group()
     group.add_argument("--write-baseline", action="store_true", help="record current findings as reviewed debt")
     group.add_argument("--prune-baseline", action="store_true", help="drop resolved findings from the baseline")
@@ -80,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--yes cannot be combined with --plan")
     if args.command == "setup" and args.apply_plan is not None and (args.plan or args.select):
         parser.error("--apply-plan cannot be combined with --plan or --select")
+    if args.command == "check" and args.changed is not None and (args.write_baseline or args.prune_baseline):
+        parser.error("--changed cannot be combined with --write-baseline or --prune-baseline")
     if args.command == "categories":
         from pyrepnix.core.categories import CATEGORIES
 
@@ -93,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     ctx = detect_repository(root)
     try:
-        config = load_config(root, ctx.pyproject)
+        config = load_config(root, ctx.pyproject, [s.path for s in ctx.scopes])
     except ConfigError as error:
         print(f"pyrepnix: invalid configuration: {error}", file=sys.stderr)
         return EXIT_ERROR
@@ -145,8 +156,21 @@ def main(argv: list[str] | None = None) -> int:
             _emit(reporters.render_setup_plan(setup_plan, paint), None)
         return 0
 
+    changed = None
+    if args.changed is not None:
+        try:
+            changed = changed_files(root, args.changed or None, float(config.timeout_seconds))
+        except ChangedFilesError as error:
+            print(f"pyrepnix: {error}", file=sys.stderr)
+            return EXIT_ERROR
     try:
-        run = run_check(ctx, config, only=args.category, use_baseline=not (args.no_baseline or args.write_baseline))
+        run = run_check(
+            ctx,
+            config,
+            only=args.category,
+            use_baseline=not (args.no_baseline or args.write_baseline),
+            changed=changed,
+        )
     except BaselineError as error:
         print(f"pyrepnix: {error}", file=sys.stderr)
         return EXIT_ERROR

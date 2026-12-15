@@ -57,6 +57,12 @@ class Finding:
         if not self.id:
             self.id = hashlib.sha256(f"{self.fingerprint}\0{self.message}".encode()).hexdigest()[:16]
 
+    def with_scope(self, scope: str | None) -> None:
+        """Attribute the finding to a scope and recompute the ids that depend on it."""
+        self.scope = scope
+        self.fingerprint = self.id = ""
+        self.__post_init__()
+
     def to_dict(self) -> dict[str, Any]:
         return {k: v for k, v in asdict(self).items() if v not in (None, {}, "")}
 
@@ -71,6 +77,7 @@ class HealthResult:
     duration_ms: int = 0
     message: str | None = None
     command: list[str] | None = None
+    scope: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -85,6 +92,8 @@ class HealthResult:
             data["message"] = self.message
         if self.command:
             data["command"] = self.command
+        if self.scope:
+            data["scope"] = self.scope
         return data
 
 
