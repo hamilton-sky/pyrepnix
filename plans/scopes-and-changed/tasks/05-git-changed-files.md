@@ -1,7 +1,7 @@
 # Read the changed files from git safely
 
 Type: task
-Status: resolved
+Status: open
 Blocked by: —
 Test first: yes
 Level: 3
@@ -53,3 +53,9 @@ prints passed
 **Shortcuts taken**: none. Non-UTF-8 names and output past `run_command`'s 8 MiB cut are altered or cut silently by `run_command`; not handled here.
 
 **For later tickets**: `changed_files` returns paths relative to `root`, sorted, posix, unfiltered (deleted files are included, since `git diff --name-only` lists them): ticket 06 must filter by existence and file type. Import the module as `pyrepnix.repository.changes` and patch `changes.run_command` in tests.
+
+## Review findings (round 1, floor guard)
+
+floor guard: the diff weakens the bar instead of meeting it
+suppress: tests/test_changes.py: calls.append(list(args))  # type: ignore[arg-type]
+if a finding is intended, the ticket needs a line like: Floor: allow <category>
