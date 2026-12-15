@@ -1,7 +1,7 @@
 # Show scopes and skipped providers in every check report format
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 03
 Test first: yes
 Level: 2
@@ -122,3 +122,13 @@ Options: (a) po confirms the order `off, optional, required` (or similar) so the
 Option (b). The test is wrong. Keep the existing message in settings.py as it is. The tester should relax the assertion to the part spec.md supports: `pyrepnix: invalid configuration: Category 'tests' mode must be one of`. Do not add a settings.py ticket. Builder: leave settings.py alone, and keep the title fix (`pytest (tests, packages/a)`), which matches spec.md line 42.
 
 The product owner ruled the test wrong: leave it failing and finish the rest. The tester changes it once this ticket is resolved.
+
+## Answer (round 2)
+
+**Built**: no code change this round; the GitHub title fix (`title=pytest (tests, packages/a)`, literal comma) from round 1 is in `src/pyrepnix/reporting/reporters.py` and `tests/test_outputs.py`.
+
+**Proof**: `python -m pytest tests/test_outputs.py -q` printed `11 passed`; `python -m pytest -q` printed `137 passed`; ruff, format, mypy and `pyrepnix check` clean; acceptance run printed `1 failed, 24 passed` (only `test_bad_mode_in_scope_exits_2`).
+
+**Review fixes**: `test_github_annotation_title_carries_scope` now passes. `test_bad_mode_in_scope_exits_2` still fails by design: the po ruled the test wrong (option b) and said to leave `settings.py` alone; the tester relaxes it after this ticket is resolved.
+
+**Shortcuts taken**: none.
