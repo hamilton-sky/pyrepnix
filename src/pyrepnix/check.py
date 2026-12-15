@@ -17,7 +17,7 @@ from pyrepnix.config.settings import Config, CustomCheck
 from pyrepnix.core.categories import CATEGORY_IDS
 from pyrepnix.core.models import Finding, HealthResult, Status, severity_at_least
 from pyrepnix.providers.base import Outcome, Provider, RunInput, detect, install_hint, resolve_command
-from pyrepnix.providers.catalog import PROVIDERS
+from pyrepnix.providers.catalog import PROVIDERS, coverage_with_tests
 from pyrepnix.providers.normalizers import generic_failure
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.repository.scopes import scope_of
@@ -97,6 +97,8 @@ class Task:
     scope: str | None = None
     paths: list[str] | None = None
     skip: str | None = None
+    tests: Task | None = None
+    """The pytest task whose run this coverage task shares (one suite run, two results)."""
 
 
 def _changed_paths(provider: Provider, ctx: RepositoryContext, kept: list[str]) -> list[str]:
@@ -181,6 +183,7 @@ def plan_tasks(
             continue
         covered.add(custom.category)
         tasks.append(Task(custom.id, custom.name, custom.category, custom=custom))
+    tasks = _share_test_run(tasks)
     missing = [
         c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (wanted is None or c in wanted)
     ]
@@ -193,6 +196,21 @@ def plan_tasks(
             if category not in covered or (category == "tests" and workspace and scope.path not in scoped_tests):
                 missing.append(f"{category}@{scope.path}")
     return tasks, missing
+
+
+def _share_test_run(tasks: list[Task]) -> list[Task]:
+    """pytest and coverage.py both run the suite; when both are planned, run it once under coverage.
+
+    Only for a single-package run: in a workspace pytest runs once per scope and coverage once at the root.
+    """
+    by_id = {t.id: t for t in tasks}
+    pytest, coverage = by_id.get("pytest"), by_id.get("coverage")
+    if pytest is None or coverage is None:
+        return tasks
+    if pytest.unavailable or coverage.unavailable or pytest.skip or coverage.skip or pytest.scope or coverage.scope:
+        return tasks
+    coverage.tests = pytest
+    return [t for t in tasks if t is not pytest]
 
 
 def _run_custom(custom: CustomCheck, ctx: RepositoryContext, timeout: float) -> Outcome:
@@ -215,23 +233,37 @@ def _provider_id(task: Task) -> str:
     return task.provider.id if task.provider is not None else task.id
 
 
-def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> HealthResult:
+def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> list[HealthResult]:
     timeout = float(config.timeout_seconds)
     provider = _provider_id(task)
     if task.unavailable:
-        return HealthResult(provider, task.name, task.category, "error", message=task.unavailable, scope=task.scope)
+        return [HealthResult(provider, task.name, task.category, "error", message=task.unavailable, scope=task.scope)]
     if task.skip:
-        return HealthResult(provider, task.name, task.category, "skipped", message=task.skip, scope=task.scope)
+        return [HealthResult(provider, task.name, task.category, "skipped", message=task.skip, scope=task.scope)]
     task_tmp = tmp / re.sub(r"[^\w.-]", "_", task.id)
     task_tmp.mkdir(parents=True, exist_ok=True)
+    tests_outcome: Outcome | None = None
     try:
         if task.custom is not None:
             outcome = _run_custom(task.custom, ctx, timeout)
+        elif task.tests is not None:
+            assert task.command is not None
+            tests_outcome, outcome = coverage_with_tests(RunInput(ctx, config, task.command, timeout, task_tmp))
         else:
             assert task.provider is not None and task.provider.run is not None and task.command is not None
             outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp, task.scope, task.paths))
     except Exception as error:  # a broken parser must not take down the whole run
         outcome = Outcome(error=f"{task.name} failed unexpectedly: {error!r}")
+        if task.tests is not None:
+            tests_outcome = Outcome(error=f"{task.tests.name} failed unexpectedly: {error!r}")
+    results = [_result(task, outcome, ctx, config)]
+    if task.tests is not None and tests_outcome is not None:
+        results.insert(0, _result(task.tests, tests_outcome, ctx, config))
+    return results
+
+
+def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config) -> HealthResult:
+    provider = _provider_id(task)
     duration = sum(c.duration_ms for c in outcome.commands)
     command = outcome.commands[0].args if outcome.commands else None
     for finding in outcome.findings:
@@ -279,7 +311,7 @@ def run_check(
 ) -> HealthRun:
     tasks, missing = plan_tasks(ctx, config, only, changed)
     with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp, ThreadPoolExecutor(max_workers=config.jobs) as pool:
-        results = list(pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks))
+        results = [r for batch in pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks) for r in batch]
     order = {c: i for i, c in enumerate(CATEGORY_IDS)}
     results.sort(key=lambda r: (order.get(r.category, 99), r.provider))
 

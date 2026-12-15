@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Gaps found by running 0.1.0 on real repositories:
+
+- New `unittest` provider for the `tests` category: a standard-library suite (`python -m unittest discover`, or test files that import `unittest`) now counts as tests when pytest is not used, and failures are reported per test. Start directories are taken from the project's own `unittest discover -s ...` invocations.
+- Ruff lints the paths the project's automation lints (`ruff check src tests` in CI), instead of every folder in the repository; a pre-commit hook or a bare `ruff check` still means the whole repository. `pyrepnix fix` uses the same paths.
+- When pytest and coverage.py are both active, `check` runs the test suite once under coverage and reports both results from that run, instead of running it twice.
+
 ## 0.1.0 (unreleased)
 
 - First release: `pyrepnix audit`, `pyrepnix check`, and `pyrepnix categories` for Python repositories.

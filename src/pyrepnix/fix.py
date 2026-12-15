@@ -41,7 +41,8 @@ def _run_fixer(provider: Provider, ctx: RepositoryContext, timeout: float) -> Fi
     command = resolve_command(provider, ctx)
     if command is None:
         return FixerResult(provider, False, f"{provider.name}: its `{provider.binary}` command was not found.")
-    result = run_command([*command, *provider.fixer], ctx.root, timeout)
+    args = [*provider.fixer, *(provider.fix_targets(ctx) if provider.fix_targets else [])]
+    result = run_command([*command, *args], ctx.root, timeout)
     if result.spawn_error:
         return FixerResult(provider, False, f"{provider.name}: could not start: {result.spawn_error}")
     if result.timed_out:
@@ -49,7 +50,7 @@ def _run_fixer(provider: Provider, ctx: RepositoryContext, timeout: float) -> Fi
     if result.exit_code not in provider.fixer_ok:
         detail = (result.output.strip().splitlines() or [""])[-1]
         return FixerResult(provider, False, f"{provider.name}: failed (exit {result.exit_code}). {detail}".rstrip())
-    return FixerResult(provider, True, f"{provider.name}: ran `{' '.join(provider.fixer)}`.")
+    return FixerResult(provider, True, f"{provider.name}: ran `{' '.join(args)}`.")
 
 
 def run_fix(ctx: RepositoryContext, config: Config, category: str | None = None, check: bool = True) -> FixRun:
