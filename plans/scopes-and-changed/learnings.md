@@ -5,3 +5,4 @@ trap, a quirk of the environment. Append one or two lines, newest last, tagged w
 ticket number. Never edit or delete another line. Keep it short; a human prunes it.
 
 - (01) `detect.py` imports `scopes.py`, so `scopes.py` must not import `detect`; `_walk` does not skip hidden dirs, scopes drop `.`-parts itself.
+- (02) Story 2 acceptance `test_bad_mode_in_scope_exits_2` expects `one of off, optional` while the existing message is `required, optional, off`; left as is.

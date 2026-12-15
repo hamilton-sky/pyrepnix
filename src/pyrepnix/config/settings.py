@@ -6,6 +6,7 @@ Configuration is optional and strict: unknown keys fail with a suggestion, like 
 from __future__ import annotations
 
 import difflib
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,16 @@ from pyrepnix.core.models import SEVERITY_ORDER
 from pyrepnix.repository.toml import TOMLDecodeError, load_toml
 
 MODES = ("required", "optional", "off")
-TOP_KEYS = ("categories", "severity-threshold", "execution", "baseline", "policies", "custom-checks", "providers")
+TOP_KEYS = (
+    "categories",
+    "severity-threshold",
+    "execution",
+    "baseline",
+    "policies",
+    "custom-checks",
+    "providers",
+    "scopes",
+)
 
 
 class ConfigError(Exception):
@@ -35,6 +45,7 @@ class CustomCheck:
 class Config:
     source: str | None = None
     category_modes: dict[str, str] = field(default_factory=dict)
+    scope_modes: dict[str, dict[str, str]] = field(default_factory=dict)
     severity_threshold: str = "warning"
     jobs: int = 2
     timeout_seconds: int = 300
@@ -46,7 +57,9 @@ class Config:
     custom_checks: list[CustomCheck] = field(default_factory=list)
     disabled_providers: list[str] = field(default_factory=list)
 
-    def mode(self, category: str) -> str:
+    def mode(self, category: str, scope: str | None = None) -> str:
+        if scope is not None and category in self.scope_modes.get(scope, {}):
+            return self.scope_modes[scope][category]
         return self.category_modes.get(category, "optional")
 
 
@@ -67,17 +80,28 @@ def _expect(value: Any, kind: type | tuple[type, ...], where: str) -> Any:
     return value
 
 
-def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
-    _expect(data, dict, "[tool.pyrepnix]")
-    _check_keys(data, TOP_KEYS, "[tool.pyrepnix]")
-    config = Config(source=source)
-    for category, value in _expect(data.get("categories", {}), dict, "categories").items():
+def _parse_modes(raw: Any, where: str) -> dict[str, str]:
+    modes: dict[str, str] = {}
+    for category, value in _expect(raw, dict, where).items():
         if category not in CATEGORY_IDS:
             raise ConfigError(f"Unknown category '{category}'.{_suggest(category, CATEGORY_IDS)}")
         mode = value.get("mode") if isinstance(value, dict) else value
         if mode not in MODES:
             raise ConfigError(f"Category '{category}' mode must be one of {', '.join(MODES)}.")
-        config.category_modes[category] = mode
+        modes[category] = mode
+    return modes
+
+
+def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
+    _expect(data, dict, "[tool.pyrepnix]")
+    _check_keys(data, TOP_KEYS, "[tool.pyrepnix]")
+    config = Config(source=source)
+    config.category_modes = _parse_modes(data.get("categories", {}), "categories")
+    for scope, table in _expect(data.get("scopes", {}), dict, "scopes").items():
+        where = f"scopes.{scope}"
+        _expect(table, dict, where)
+        _check_keys(table, ("categories",), f"[tool.pyrepnix.{where}]")
+        config.scope_modes[scope] = _parse_modes(table.get("categories", {}), f"{where}.categories")
     threshold = data.get("severity-threshold", "warning")
     if threshold not in SEVERITY_ORDER:
         raise ConfigError("severity-threshold must be info, warning, or error.")
@@ -137,7 +161,16 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     return config
 
 
-def load_config(root: Path, pyproject: dict[str, Any]) -> Config:
+def load_config(root: Path, pyproject: dict[str, Any], scopes: Collection[str] | None = None) -> Config:
+    config = _load_config(root, pyproject)
+    if scopes is not None:
+        for path in config.scope_modes:
+            if path not in scopes:
+                raise ConfigError(f"Unknown scope '{path}'.{_suggest(path, list(scopes))}")
+    return config
+
+
+def _load_config(root: Path, pyproject: dict[str, Any]) -> Config:
     standalone = root / "pyrepnix.toml"
     if standalone.is_file():
         try:

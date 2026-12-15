@@ -1,7 +1,7 @@
 # Parse and validate per-scope category modes
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 01
 Test first: yes
 Level: 2
@@ -35,3 +35,9 @@ prints passed
 - `src/pyrepnix/config/settings.py` (`parse_config`, `_check_keys`, `_suggest`, `load_config`), `src/pyrepnix/cli.py` (`main`, the `load_config` call)
 
 ## Answer
+
+- **Built**: `src/pyrepnix/config/settings.py` (`scopes` in `TOP_KEYS`, `Config.scope_modes`, `Config.mode(category, scope=None)`, shared `_parse_modes`, `load_config(..., scopes=None)` validating scope paths), `src/pyrepnix/cli.py` (passes `[s.path for s in ctx.scopes]`), `tests/test_detect_and_config.py` (4 new tests; added `Path` and `main`/`load_config` imports).
+- **Proof**: `python -m pytest tests/test_detect_and_config.py -q` -> 8 passed. `python -m pytest -q` -> 126 passed. ruff check, ruff format --check, mypy clean. Test-first commit failed 4 of 8 before the code.
+- **Decisions**: top-level and per-scope `categories` share one helper `_parse_modes`, so messages are identical. `load_config` keeps its old body as `_load_config` and adds the scope check on top, so callers without `scopes` behave as before.
+- **Shortcuts taken**: none.
+- **For later tickets**: acceptance `test_bad_mode_in_scope_exits_2` expects the message to start `Category 'tests' mode must be one of off, optional`, but the existing top-level message (kept, per the ticket's "same rules") reads `must be one of required, optional, off`. That one acceptance test cannot pass without changing `MODES` order or the message for the top level as well; a human or the test author must settle it. The other story 2 acceptance failures need ticket 03 (per-scope check behaviour).

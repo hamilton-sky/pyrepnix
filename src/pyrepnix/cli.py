@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     ctx = detect_repository(root)
     try:
-        config = load_config(root, ctx.pyproject)
+        config = load_config(root, ctx.pyproject, [s.path for s in ctx.scopes])
     except ConfigError as error:
         print(f"pyrepnix: invalid configuration: {error}", file=sys.stderr)
         return EXIT_ERROR
