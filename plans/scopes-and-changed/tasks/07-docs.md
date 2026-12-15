@@ -1,7 +1,7 @@
 # Document scopes and `--changed` in README and CHANGELOG
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 04, 06
 Test first: no
 Level: 1
@@ -38,3 +38,13 @@ prints Result: healthy
 - `README.md` § Commands, § Configuration, § Roadmap; `CHANGELOG.md`
 
 ## Answer
+
+**Built**: `README.md` (commands table row, "Monorepos and workspaces" section with scopes, per-scope pytest, scope config example, `--changed`; Roadmap section removed since its only line is done), `CHANGELOG.md` (two bullets).
+
+**Proof**: `grep -c -- "--changed" README.md` printed 5, exit 0; `grep -c "tool.pyrepnix.scopes" README.md` printed 1; `grep -c -- "--changed" CHANGELOG.md` printed 1; `pyrepnix check` printed `Result: healthy — 0 findings`, exit 0.
+
+**Decisions**: removed the whole empty Roadmap heading, not just the line. Commands table row is `check [category] --changed [BASE]` so the category-first order is shown.
+
+**Shortcuts taken**: none.
+
+**For later tickets**: none.
