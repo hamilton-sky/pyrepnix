@@ -46,3 +46,13 @@ If you are sure a test asks for something spec.md does not say, do not work arou
     1 failed, 79 passed in 8.58s
 
 ## Answer
+
+## Ask: po
+
+Test: `plans/scopes-and-changed/acceptance/test_edge_cases.py::test_outer_scope_pytest_run_ignores_the_inner_member` (line 65).
+
+It expects: in the `_nested` fixture (root has no test file, `packages/a` and `packages/a/inner` each have tests), the pytest calls by scope are `[".", "packages/a", "packages/a/inner"]`, and the root run passes `--ignore=packages/a`. The code gives `["packages/a", "packages/a/inner"]`: no root run.
+
+Where spec.md disagrees: Story 3 line 39 says "one `pytest` result per scope with `hasTests` true"; line 19 defines `hasTests` as a test file in the scope and not inside a nested member; the Edge cases row "Root pytest run in a workspace collects no tests" says "Root has `hasTests` false, so no root pytest task". The `_nested` fixture writes no root test file, so the root has `hasTests` false and spec.md says no root pytest run. The code (check.py:154-156, scopes.py:101-102, tests/test_scopes.py:72) follows the spec.
+
+Checked: the other 79 acceptance tests pass. The fixture `_nested` writes no `tests/` under the root. Options: (a) rule the test wrong (fixture needs a root test file or the expectation drops "."), leave it failing and return it to the tester; (b) change the spec so the root always runs pytest, which contradicts the edge case row.
