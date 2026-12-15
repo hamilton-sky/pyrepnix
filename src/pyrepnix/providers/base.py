@@ -23,6 +23,8 @@ USAGE_FILES = (
     "setup.cfg",
 )
 MAX_USAGE_BYTES = 512 * 1024
+REPLACED_BY_TEST_COMMAND = frozenset({"pytest", "unittest"})
+"""Test runners that step aside when `[tool.pyrepnix.tests] command` names the project's own."""
 
 
 @dataclass
@@ -84,12 +86,20 @@ class Provider:
     """Exit codes that mean the fixer ran."""
     fix_targets: Callable[[RepositoryContext], list[str]] | None = None
     """Paths appended after `fixer`, when they depend on the repository."""
+    applies_by_config: Callable[[Config], bool] | None = None
+    """Makes the provider apply whatever `applies` says, when pyrepnix's configuration asks for it."""
     file_types: tuple[str, ...] | None = None
     """None: whole-program. Suffixes of the files the provider can take one by one; `("*",)` is any file."""
 
     @property
     def categories(self) -> tuple[str, ...]:
         return (self.category, *self.extra_categories)
+
+
+def provider_applies(provider: Provider, ctx: RepositoryContext, config: Config) -> bool:
+    if provider.applies_by_config is not None and provider.applies_by_config(config):
+        return True
+    return provider.applies(ctx)
 
 
 def _tool_section(ctx: RepositoryContext, dotted: str) -> bool:
@@ -126,19 +136,6 @@ def detect(provider: Provider, ctx: RepositoryContext, config: Config) -> Detect
     for pkg in declared:
         evidence.append(f"{pkg} declared in {', '.join(ctx.dependencies[pkg.lower()][:2])}")
     used = bool(provider.usage and re.search(provider.usage, usage_text(ctx), re.MULTILINE))
-    binary_path = ctx.find_binary(provider.binary) if provider.binary else None
-    in_project_env = bool(binary_path and ctx.venv_bin is not None and Path(binary_path).parent == ctx.venv_bin)
-    # A PyPI tool that merely happens to be on this machine's PATH is not part of the repository's
-    # tooling; count it only when the project uses it. Standalone binaries (gitleaks, actionlint)
-    # are never declared in Python metadata, so PATH is the only evidence for them.
-    counts = bool(binary_path) and (in_project_env or provider.binary_only or used)
-    if counts and not declared:
-        evidence.append(f"{provider.binary} found at {binary_path}")
-    builtin = provider.binary is None and not provider.packages
-    if builtin:
-        evidence.append("built into pyrepnix")
-    installed = bool(declared or counts or builtin)
-
     for section in provider.tool_sections:
         if _tool_section(ctx, section):
             config_files.append(f"pyproject.toml [tool.{section}]")
@@ -149,6 +146,19 @@ def detect(provider: Provider, ctx: RepositoryContext, config: Config) -> Detect
         parser = ctx.setup_cfg if file == "setup.cfg" else ctx.tox_ini
         if parser.has_section(section):
             config_files.append(f"{file} [{section}]")
+    binary_path = ctx.find_binary(provider.binary) if provider.binary else None
+    in_project_env = bool(binary_path and ctx.venv_bin is not None and Path(binary_path).parent == ctx.venv_bin)
+    # A PyPI tool that merely happens to be on this machine's PATH is not part of the repository's
+    # tooling; count it only when the project uses or configures it. Standalone binaries (gitleaks,
+    # actionlint) are never declared in Python metadata, so PATH is the only evidence for them.
+    counts = bool(binary_path) and (in_project_env or provider.binary_only or used or bool(config_files))
+    if counts and not declared:
+        evidence.append(f"{provider.binary} found at {binary_path}")
+    builtin = provider.binary is None and not provider.packages
+    if builtin:
+        evidence.append("built into pyrepnix")
+    installed = bool(declared or counts or builtin)
+
     configured = bool(config_files)
     if provider.configured_check is not None and provider.configured_check(ctx, config):
         configured = True
@@ -156,17 +166,21 @@ def detect(provider: Provider, ctx: RepositoryContext, config: Config) -> Detect
         evidence.append("used in project automation (pre-commit, Makefile, tox, nox or CI)")
     if config_files:
         evidence.append(f"configured in {', '.join(config_files)}")
-    disabled = provider.id in config.disabled_providers
+    replaced = bool(config.test_command) and provider.id in REPLACED_BY_TEST_COMMAND
+    disabled = provider.id in config.disabled_providers or replaced
+    applies = provider_applies(provider, ctx, config)
     active = (
         installed
         and not disabled
         and provider.run is not None
         and (configured or used or provider.zero_config)
-        and provider.applies(ctx)
+        and applies
     )
-    if provider.run is None and installed and (configured or used or provider.zero_config) and provider.applies(ctx):
+    if provider.run is None and installed and (configured or used or provider.zero_config) and applies:
         active = not disabled
-    if disabled:
+    if replaced:
+        evidence.append("replaced by [tool.pyrepnix.tests] command")
+    elif disabled:
         evidence.append("disabled in pyrepnix configuration")
     return Detection(
         installed=installed, configured=configured or used, active=active, evidence=evidence, config_files=config_files

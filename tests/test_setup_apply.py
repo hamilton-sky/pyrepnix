@@ -123,7 +123,7 @@ def test_yes_appends_exactly_the_planned_sections_and_keeps_old_bytes(uv_repo) -
     new = (uv_repo.root / "pyproject.toml").read_bytes()
     assert new.startswith(old)
     appended = new[len(old) :].decode()
-    assert appended == f"\n{MARKER}\n[tool.mypy]\n\n[tool.ruff.format]\n"
+    assert appended == f'\n{MARKER}\n[tool.mypy]\nfiles = ["src"]\n\n[tool.ruff.format]\n'
     assert calls(uv_repo) == [["add", "--dev", "mypy", "pip-audit"]]
 
 

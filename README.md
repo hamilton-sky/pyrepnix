@@ -71,7 +71,7 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | `types` | Type safety | mypy, Pyright |
 | `lint` | Linting | Ruff, Flake8, Pylint |
 | `format` | Formatting | Ruff formatter, Black, isort |
-| `tests` | Tests | pytest, unittest (standard library, when pytest is not used) |
+| `tests` | Tests | pytest, unittest (standard library, when pytest is not used), the project's own test command (`tests/run.sh` or `[tool.pyrepnix.tests] command`) |
 | `coverage` | Test coverage | coverage.py (with an optional minimum) |
 | `dead-code` | Unused code and dependencies | Vulture, deptry |
 | `duplication` | Repeated code | Pylint (`duplicate-code`) |
@@ -84,7 +84,7 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | `documentation` | Docs and docstrings | codespell, interrogate |
 | `release` | Release metadata | built-in check (version, description, readme, license, changelog) |
 | `ci` | GitHub Actions workflows | actionlint, zizmor |
-| `package-health` | What PyPI consumers get | validate-pyproject, twine check |
+| `package-health` | What PyPI consumers get | validate-pyproject, twine check, built-in check of the PyPI publishing workflow (trusted publishing) |
 
 The catalog lives in [`src/pyrepnix/providers/catalog.py`](src/pyrepnix/providers/catalog.py).
 
@@ -105,6 +105,10 @@ architecture = "off"
 jobs = 2
 timeout-seconds = 300
 
+[tool.pyrepnix.tests]
+command = "bash tests/run.sh"    # the project's own test command; replaces pytest and unittest
+timeout-seconds = 1800           # tests and coverage only; default: 1800, or execution.timeout-seconds if higher
+
 [tool.pyrepnix.baseline]
 path = ".pyrepnix-baseline.json"
 fail-on = "new"                  # new | all
@@ -123,6 +127,8 @@ category = "tests"
 command = ["python", "manage.py", "makemigrations", "--check", "--dry-run"]
 severity = "error"
 ```
+
+**Tests.** pyrepnix runs pytest when the project uses it, otherwise `python -m unittest discover`. A runner script at a conventional path (`tests/run.sh`, `tests/run_tests.sh`, `scripts/test.sh`, `scripts/run_tests.sh`, `run_tests.sh`, `test.sh`, ...) replaces unittest discovery, and `[tool.pyrepnix.tests] command` replaces both pytest and unittest. A non-zero exit is one finding with the end of the output.
 
 ## Monorepos and workspaces
 

@@ -25,7 +25,9 @@ TOP_KEYS = (
     "custom-checks",
     "providers",
     "scopes",
+    "tests",
 )
+DEFAULT_TESTS_TIMEOUT = 1800
 
 
 class ConfigError(Exception):
@@ -56,6 +58,16 @@ class Config:
     coverage_min: float | None = None
     custom_checks: list[CustomCheck] = field(default_factory=list)
     disabled_providers: list[str] = field(default_factory=list)
+    test_command: list[str] | None = None
+    """`[tool.pyrepnix.tests] command`: the project's own test command, run instead of pytest/unittest."""
+    tests_timeout_override: int | None = None
+
+    @property
+    def tests_timeout_seconds(self) -> int:
+        """Test suites legitimately take longer than linters: at least 30 minutes unless set."""
+        if self.tests_timeout_override is not None:
+            return self.tests_timeout_override
+        return max(self.timeout_seconds, DEFAULT_TESTS_TIMEOUT)
 
     def mode(self, category: str, scope: str | None = None) -> str:
         if scope is not None and category in self.scope_modes.get(scope, {}):
@@ -130,6 +142,20 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     providers = _expect(data.get("providers", {}), dict, "providers")
     _check_keys(providers, ("disable",), "providers")
     config.disabled_providers = list(_expect(providers.get("disable", []), list, "providers.disable"))
+    tests = _expect(data.get("tests", {}), dict, "tests")
+    _check_keys(tests, ("command", "timeout-seconds"), "tests")
+    if "command" in tests:
+        command = tests["command"]
+        if isinstance(command, str):
+            import shlex
+
+            command = shlex.split(command)
+        command = [str(part) for part in _expect(command, list, "tests.command")]
+        if not command:
+            raise ConfigError("tests.command must not be empty.")
+        config.test_command = command
+    if "timeout-seconds" in tests:
+        config.tests_timeout_override = max(1, _expect(tests["timeout-seconds"], int, "tests.timeout-seconds"))
     for index, raw in enumerate(_expect(data.get("custom-checks", []), list, "custom-checks")):
         where = f"custom-checks[{index}]"
         _expect(raw, dict, where)

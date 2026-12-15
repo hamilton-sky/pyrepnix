@@ -8,7 +8,7 @@ from typing import Any
 from pyrepnix.config.settings import Config
 from pyrepnix.core.categories import CATEGORY_IDS, category_description, category_label
 from pyrepnix.core.models import Coverage, Detection, Recommendation
-from pyrepnix.providers.base import Provider, detect, install_hint
+from pyrepnix.providers.base import Provider, detect, install_hint, provider_applies
 from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID
 from pyrepnix.repository.detect import RepositoryContext
 
@@ -171,7 +171,7 @@ def run_audit(ctx: RepositoryContext, config: Config) -> AuditReport:
     categories: list[CategoryAudit] = []
     for category in CATEGORY_IDS:
         mode = config.mode(category)
-        relevant = [s for s in statuses[category] if s.provider.applies(ctx)]
+        relevant = [s for s in statuses[category] if provider_applies(s.provider, ctx, config)]
         has_custom = any(c.category == category for c in config.custom_checks)
         coverage: Coverage
         if mode == "off":
