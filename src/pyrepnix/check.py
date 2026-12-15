@@ -105,7 +105,7 @@ def _changed_paths(provider: Provider, ctx: RepositoryContext, kept: list[str]) 
     if provider.id == "bandit":
         source = set(ctx.source_files)
         found = [p for p in found if p in source]
-    return found
+    return [f"./{p}" if p.startswith("-") else p for p in found]
 
 
 def plan_tasks(
@@ -120,9 +120,12 @@ def plan_tasks(
     `changed` (paths relative to the root) narrows file-level providers and per-scope pytest to what changed,
     unless a root config file is among them: then everything runs as without it.
     """
-    root_run = changed is None or any(p in ROOT_CONFIG_FILES for p in changed)
-    kept = sorted(p for p in changed if ctx.has_file(p)) if changed is not None else []
-    affected = {".", *(scope_of(p, ctx.scopes) for p in changed)} if changed is not None and not root_run else None
+    narrow = changed is not None and not any(p in ROOT_CONFIG_FILES for p in changed)
+    kept: list[str] = []
+    affected: set[str | None] | None = None
+    if changed is not None and narrow:
+        kept = sorted(p for p in changed if ctx.has_file(p))
+        affected = {".", *(scope_of(p, ctx.scopes) for p in changed)}
     scoped_tests: set[str] = set()
     wanted: frozenset[str] | None = None if only is None else frozenset([only] if isinstance(only, str) else only)
     tasks: list[Task] = []
@@ -167,7 +170,7 @@ def plan_tasks(
                     )
             continue
         task = Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable)
-        if changed is not None and not root_run and provider.file_types is not None:
+        if narrow and provider.file_types is not None:
             task.paths = _changed_paths(provider, ctx, kept)
             if not task.paths:
                 task.paths = None

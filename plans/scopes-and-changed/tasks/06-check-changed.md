@@ -1,7 +1,7 @@
 # Add `check --changed [BASE]`: narrow file-level providers and per-scope pytest
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 03, 04, 05
 Test first: yes
 Level: 3
@@ -155,3 +155,21 @@ SPEC
 STATUS: done
 EVIDENCE: `python -m pytest tests/test_check_changed.py -q` printed `11 passed`; `-k bar` printed `1 passed, 10 deselected`; `python -m pytest -q` printed `158 passed`; `python -m pyrepnix check --help | grep -- --changed` printed `[--changed [BASE]]`.
 REVIEW: PASS
+
+## Answer (round 3)
+
+**Built**: `src/pyrepnix/check.py` (`_changed_paths` prefixes `./` to any changed path starting with `-`; `plan_tasks` computes `narrow`, `kept` and `affected` in one block), `tests/test_check_changed.py` (new `test_dash_leading_file_names_are_not_read_as_options`, committed first and seen failing).
+
+**Proof**:
+- `python -m pytest tests/test_check_changed.py -q` printed `12 passed`; `-k bar` printed `1 passed, 11 deselected`.
+- `python -m pyrepnix check --help` lists `--changed [BASE]`.
+- `python -m pytest -q` printed `159 passed`; `ruff check .`, `ruff format --check .`, `mypy` clean; `pyrepnix check` printed `healthy - 0 findings`.
+- Story 4 acceptance: 35 passed, 1 failed (`test_fresh_repository_without_a_commit`, ruled wrong by the po).
+
+**Decisions**: `./` prefix rather than `--` so one change covers all six providers and bandit's argument order; ruff `--force-exclude` still matches `./x`.
+
+**Shortcuts taken**: none.
+
+**Review fixes**: finding 1 (major): dash-leading names now get `./`, test with `-w.py` and `--version.py` across ruff check, ruff format, black, isort, codespell. Finding 2 (minor): `plan_tasks` now has one `if changed is not None and narrow:` block for `kept` and `affected`.
+
+**For later tickets**: none.
