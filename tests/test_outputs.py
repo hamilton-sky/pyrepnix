@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from pyrepnix.cli import main
 
 
@@ -45,6 +47,30 @@ def test_prune_baseline_drops_resolved(repo, capsys) -> None:
     assert run(repo, capsys, "check", "--prune-baseline")[0] == 0
     data = json.loads((repo.root / ".pyrepnix-baseline.json").read_text())
     assert data["entries"] == []
+
+
+def test_category_baseline_update_is_rejected(repo, capsys) -> None:
+    baseline = repo.root / ".pyrepnix-baseline.json"
+    baseline.write_text('{"schemaVersion": 1, "entries": []}')
+    for option in ("--prune-baseline", "--write-baseline"):
+        with pytest.raises(SystemExit) as error:
+            run(repo, capsys, "check", "lint", option)
+        assert error.value.code == 2
+        assert json.loads(baseline.read_text())["entries"] == []
+
+
+def test_invalid_baseline_reports_error(repo, capsys) -> None:
+    (repo.root / ".pyrepnix-baseline.json").write_text("[]")
+    assert main(["--no-color", "-C", str(repo.root), "check"]) == 2
+    assert "Invalid baseline" in capsys.readouterr().err
+
+
+def test_partial_check_does_not_claim_findings_resolved(repo, capsys) -> None:
+    repo.tool("ruff", stdout="[]")
+    (repo.root / ".pyrepnix-baseline.json").write_text('{"schemaVersion": 1, "entries": [{"fingerprint": "old"}]}')
+    code, out = run(repo, capsys, "check", "lint", "--format", "json")
+    assert code == 0
+    assert json.loads(out)["summary"]["resolvedFindings"] is None
 
 
 def test_coverage_threshold(repo, capsys) -> None:

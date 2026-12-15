@@ -164,6 +164,8 @@ Put the category before the flag: write `pyrepnix check lint --changed`, not `py
 
 Review `pyrepnix check --details`, then run `pyrepnix check --write-baseline`. Findings are then classified as new, existing, or resolved, and only new findings fail. Check errors and missing required categories are never hidden by a baseline. Fingerprints ignore message wording, so a reworded finding at the same place still matches.
 
+Baseline writing and pruning require a full check, so they cannot be combined with a category or `--changed`. Partial or incomplete checks do not report a resolved count; JSON reports `resolvedFindings` as `null`.
+
 ## Using it in CI
 
 ```yaml

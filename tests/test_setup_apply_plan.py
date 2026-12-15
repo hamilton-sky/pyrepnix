@@ -245,8 +245,11 @@ def test_a_new_pyproject_gets_the_umask_mode_and_no_leading_blank_line(uv_repo) 
     (uv_repo.root / "pyproject.toml").unlink(missing_ok=True)
     assert setup(uv_repo, "--select", "black", "--yes") == 0
     created = uv_repo.root / "pyproject.toml"
-    assert stat.S_IMODE(created.stat().st_mode) != 0o600
-    assert stat.S_IMODE(created.stat().st_mode) & 0o044
+    import os
+
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(created.stat().st_mode) == 0o666 & ~mask
     assert created.read_text(encoding="utf-8").startswith(MARKER)
 
 

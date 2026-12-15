@@ -29,7 +29,7 @@ def read_baseline(root: Path, file: str) -> set[str] | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("schemaVersion") != 1 or not isinstance(data.get("entries"), list):
+        if not isinstance(data, dict) or data.get("schemaVersion") != 1 or not isinstance(data.get("entries"), list):
             raise ValueError("expected schemaVersion 1 with an entries list")
         return {str(entry["fingerprint"]) for entry in data["entries"]}
     except (ValueError, KeyError, TypeError) as error:

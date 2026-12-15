@@ -91,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--apply-plan cannot be combined with --plan or --select")
     if args.command == "check" and args.changed is not None and (args.write_baseline or args.prune_baseline):
         parser.error("--changed cannot be combined with --write-baseline or --prune-baseline")
+    if args.command == "check" and args.category and (args.write_baseline or args.prune_baseline):
+        parser.error("a category cannot be combined with --write-baseline or --prune-baseline")
     if args.command == "categories":
         from pyrepnix.core.categories import CATEGORIES
 

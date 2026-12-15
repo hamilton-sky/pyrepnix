@@ -152,7 +152,10 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
     total = len(run.findings)
     summary = f"{total} finding{'s' if total != 1 else ''}"
     if run.baseline_used:
-        summary += f" ({run.new_findings} new, {run.existing_findings} in baseline, {run.resolved_findings} resolved)"
+        summary += f" ({run.new_findings} new, {run.existing_findings} in baseline"
+        if run.resolved_findings is not None:
+            summary += f", {run.resolved_findings} resolved"
+        summary += ")"
     if run.errors:
         summary += f", {run.errors} check error{'s' if run.errors != 1 else ''}"
     color = {"healthy": "green", "findings": "yellow", "error": "red"}[run.status]

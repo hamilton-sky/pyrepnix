@@ -47,7 +47,7 @@ class HealthRun:
     exit_code: int
     new_findings: int = 0
     existing_findings: int = 0
-    resolved_findings: int = 0
+    resolved_findings: int | None = 0
     errors: int = 0
     missing_required: list[str] = field(default_factory=list)
     baseline_used: bool = False
@@ -326,7 +326,19 @@ def run_check(
         else:
             finding.baseline_state = "new"
             new += 1
-    resolved = len(baseline - {f.fingerprint for f in findings}) if baseline is not None else 0
+    incomplete = (
+        only is not None
+        or changed is not None
+        or bool(missing)
+        or any(result.status in ("error", "skipped") for result in results)
+    )
+    resolved = (
+        None
+        if baseline is not None and incomplete
+        else len(baseline - {f.fingerprint for f in findings})
+        if baseline is not None
+        else 0
+    )
     counted = [
         f
         for f in findings
