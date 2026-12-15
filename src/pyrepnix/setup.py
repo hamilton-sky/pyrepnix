@@ -18,6 +18,7 @@ from pyrepnix.audit import run_audit
 from pyrepnix.config.settings import Config
 from pyrepnix.providers.base import Provider, detect
 from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID
+from pyrepnix.providers.targets import source_targets
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.repository.toml import TOMLDecodeError, loads_toml
 from pyrepnix.runners.command import run_command
@@ -107,6 +108,24 @@ def _install(ctx: RepositoryContext, packages: list[str]) -> tuple[list[str] | N
     return [*INSTALL_PREFIX.get(ctx.env_manager, INSTALL_PREFIX["pip"]), *packages], None
 
 
+def _add_section(expected: dict[str, Any], section: PlannedSection) -> str | None:
+    """Put the section's own values into `expected`; a reason when that would change an existing value."""
+    node = expected
+    for part in section.table.split("."):
+        child = node.setdefault(part, {})
+        if not isinstance(child, dict):
+            return f"appending [{section.table}] would change an existing value"
+        node = child
+    added: Any = loads_toml(section.text)
+    for part in section.table.split("."):
+        added = added[part]
+    for key, value in added.items():
+        if key in node:
+            return f"appending [{section.table}] would change existing values in pyproject.toml"
+        node[key] = value
+    return None
+
+
 def _section_conflict(old_text: str, old: dict[str, Any], section: PlannedSection) -> str | None:
     separator = "" if not old_text or old_text.endswith("\n") else "\n"
     try:
@@ -114,15 +133,32 @@ def _section_conflict(old_text: str, old: dict[str, Any], section: PlannedSectio
     except TOMLDecodeError as error:
         return f"appending [{section.table}] to pyproject.toml would not be valid TOML: {error}"
     expected = copy.deepcopy(old)
-    node = expected
-    for part in section.table.split("."):
-        child = node.setdefault(part, {})
-        if not isinstance(child, dict):
-            return f"appending [{section.table}] would change an existing value"
-        node = child
+    reason = _add_section(expected, section)
+    if reason:
+        return reason
     if new != expected:
         return f"appending [{section.table}] would change existing values in pyproject.toml"
     return None
+
+
+def _mypy_files(ctx: RepositoryContext) -> list[str]:
+    """The importable code mypy should check: packages (folders with __init__.py) and top-level modules.
+
+    Without `files`, mypy gets every top-level folder, and scratch folders full of same-named scripts
+    (plans/a/test_x.py, plans/b/test_x.py) stop it with "Duplicate module named ...".
+    """
+    targets = source_targets(ctx)
+    if targets in (["src"], ["."]):
+        return targets
+    files = [t for t in targets if t.endswith((".py", ".pyi")) or ctx.has_file(f"{t}/__init__.py")]
+    return files or targets
+
+
+def _section_body(provider_id: str, ctx: RepositoryContext) -> str:
+    """Settings that make a new section do something sensible; an empty table means the tool's defaults."""
+    if provider_id == "mypy":
+        return f"files = {json.dumps(_mypy_files(ctx))}\n"
+    return ""
 
 
 def _manual_reason(provider: Provider, reasons: dict[str, str]) -> str:
@@ -167,7 +203,7 @@ def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None)
             plan.manual.append(f"{provider.name}: {_manual_reason(provider, reasons)}")
         else:
             table = f"tool.{provider.tool_sections[0]}"
-            plan.sections.append(PlannedSection(provider.id, table, f"[{table}]\n"))
+            plan.sections.append(PlannedSection(provider.id, table, f"[{table}]\n{_section_body(provider.id, ctx)}"))
     plan.providers = planned
     plan.install_argv, plan.install_manual = _install(ctx, plan.packages)
 
@@ -267,12 +303,12 @@ def _appended_text(old_text: str, old: dict[str, Any], sections: list[PlannedSec
         return new_text, f"appending the planned sections would not be valid TOML: {error}"
     expected = copy.deepcopy(old)
     for section in sections:
-        node = expected
-        for part in section.table.split("."):
-            child = node.setdefault(part, {})
-            if not isinstance(child, dict):
-                return new_text, f"appending [{section.table}] would change an existing value"
-            node = child
+        try:
+            reason = _add_section(expected, section)
+        except TOMLDecodeError as error:
+            return new_text, f"appending the planned sections would not be valid TOML: {error}"
+        if reason:
+            return new_text, reason
     if new != expected:
         return new_text, "appending the planned sections would change existing values in pyproject.toml"
     return new_text, None

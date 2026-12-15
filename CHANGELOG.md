@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Gaps found by running 0.2.0's `setup --yes` and then `check` on a real repository:
+
+- A tool found on `PATH` (outside the project's virtual environment) now counts once the repository configures it, so the `[tool.mypy]` and `[tool.ruff.format]` sections that `setup` adds make `check` run mypy and the Ruff formatter instead of leaving those categories "partial".
+- `setup` writes `files = [...]` into a new `[tool.mypy]` section, listing the packages and top-level modules, so mypy no longer stops on scratch folders with same-named scripts ("Duplicate module named ...").
+- New `test-command` provider: a runner script such as `tests/run.sh` replaces unittest discovery, and `[tool.pyrepnix.tests] command` replaces pytest and unittest. Tests and coverage get their own timeout, `[tool.pyrepnix.tests] timeout-seconds` (default 1800 seconds), instead of the 300-second limit for other tools.
+- The changelog check accepts `docs/releases.md` (and `RELEASES.md`, `release-notes.md`, and changelog names in `docs/`).
+- New built-in `publish-workflow` provider for Package publishing: a workflow that publishes to PyPI (`pypa/gh-action-pypi-publish`, `twine upload`, `uv publish`, ...) counts, and pyrepnix flags one that uses a stored token or lacks `id-token: write`.
+
 ## 0.2.0 (2026-12-15)
 
 Monorepos and incremental checks:

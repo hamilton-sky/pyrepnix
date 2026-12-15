@@ -10,6 +10,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from pyrepnix.config.settings import Config
 from pyrepnix.core.models import Finding
 from pyrepnix.providers import normalizers as n
 from pyrepnix.providers.base import Outcome, Provider, RunInput, usage_text
@@ -24,12 +25,15 @@ def _exec(inp: RunInput, extra: list[str]) -> CommandResult:
     return run_command([*inp.command, *extra], inp.cwd, inp.timeout)
 
 
-def _failed_to_run(result: CommandResult, name: str) -> str | None:
+TESTS_TIMEOUT_KEY = "[tool.pyrepnix.tests] timeout-seconds"
+
+
+def _failed_to_run(result: CommandResult, name: str, knob: str = "execution.timeout-seconds") -> str | None:
     if result.spawn_error:
         return f"{name} could not start: {result.spawn_error}"
     if result.timed_out:
         seconds = int(result.duration_ms / 1000)
-        return f"{name} timed out after {seconds}s. Raise execution.timeout-seconds if this is expected."
+        return f"{name} timed out after {seconds}s. Raise {knob} if this is expected."
     return None
 
 
@@ -134,7 +138,7 @@ def _pytest(inp: RunInput) -> Outcome:
 
 
 def _pytest_outcome(result: CommandResult, root: Path) -> Outcome:
-    error = _failed_to_run(result, "pytest")
+    error = _failed_to_run(result, "pytest", TESTS_TIMEOUT_KEY)
     if error:
         return Outcome(error=error, commands=[result])
     if result.exit_code == 0:
@@ -175,7 +179,7 @@ def coverage_with_tests(inp: RunInput) -> tuple[Outcome, Outcome]:
 
 
 def _coverage_report(inp: RunInput, run: CommandResult, env: dict[str, str]) -> Outcome:
-    error = _failed_to_run(run, "coverage")
+    error = _failed_to_run(run, "coverage", TESTS_TIMEOUT_KEY)
     if error:
         return Outcome(error=error, commands=[run])
     if run.exit_code not in (0, 1):
@@ -286,8 +290,10 @@ def _unittest(inp: RunInput) -> Outcome:
     for suite in unittest_suites(inp.ctx):
         result = run_command([_python(inp.ctx), "-m", "unittest", "discover", *suite], inp.ctx.root, inp.timeout)
         commands.append(result)
-        error = _failed_to_run(result, "unittest")
+        error = _failed_to_run(result, "unittest", TESTS_TIMEOUT_KEY)
         if error:
+            if result.timed_out:
+                error += " If the project runs its tests another way, set [tool.pyrepnix.tests] command instead."
             return Outcome(error=error, findings=findings, commands=commands)
         if result.exit_code == 5:  # Python 3.12+: no tests found
             warning = f"unittest found no tests ({' '.join(suite) or 'from the repository root'})."
@@ -303,6 +309,56 @@ def _unittest(inp: RunInput) -> Outcome:
             )
         findings.extend(found or n.generic_failure("unittest", "tests", result.output, "unittest reported failures."))
     return Outcome(findings=findings, warning=None if findings else warning, commands=commands)
+
+
+TEST_SCRIPTS = (
+    "tests/run.sh",
+    "tests/run_tests.sh",
+    "tests/run-tests.sh",
+    "scripts/test.sh",
+    "scripts/tests.sh",
+    "scripts/run_tests.sh",
+    "scripts/run-tests.sh",
+    "run_tests.sh",
+    "run-tests.sh",
+    "test.sh",
+)
+
+
+def test_script(ctx: RepositoryContext) -> str | None:
+    """The project's own test runner script, when it has one at a conventional path."""
+    return next((rel for rel in TEST_SCRIPTS if ctx.has_file(rel)), None)
+
+
+def test_command(ctx: RepositoryContext, config: Config) -> list[str] | None:
+    """What `test-command` runs: `[tool.pyrepnix.tests] command`, else the runner script under bash."""
+    if config.test_command:
+        return list(config.test_command)
+    script = test_script(ctx)
+    if script is None:
+        return None
+    return [shutil.which("bash") or shutil.which("sh") or "/bin/sh", script]
+
+
+def _test_command(inp: RunInput) -> Outcome:
+    argv = test_command(inp.ctx, inp.config)
+    if argv is None:
+        return Outcome(error="No test command: set [tool.pyrepnix.tests] command.")
+    result = run_command(argv, inp.ctx.root, inp.timeout)
+    label = " ".join(argv)
+    if result.spawn_error:
+        return Outcome(error=f"`{label}` could not start: {result.spawn_error}", commands=[result])
+    if result.timed_out:
+        seconds = int(result.duration_ms / 1000)
+        return Outcome(
+            error=f"`{label}` timed out after {seconds}s. Raise {TESTS_TIMEOUT_KEY} if this is expected.",
+            commands=[result],
+        )
+    if result.exit_code == 0:
+        return Outcome(commands=[result])
+    findings = n.generic_failure("test-command", "tests", result.output, f"`{label}` failed (exit {result.exit_code}).")
+    findings[0].metadata["command"] = label
+    return Outcome(findings=findings, commands=[result])
 
 
 def _pip_licenses(inp: RunInput) -> Outcome:
@@ -334,6 +390,15 @@ def _pip_licenses(inp: RunInput) -> Outcome:
     return Outcome(findings=findings, commands=[result])
 
 
+CHANGELOG_NAMES = ("changelog", "changes", "history", "news", "releases", "release-notes", "release_notes")
+
+
+def _is_changelog(rel: str) -> bool:
+    """CHANGELOG.md, HISTORY.rst, RELEASES.md ... at the root or in docs/."""
+    folder, _, name = rel.rpartition("/")
+    return folder in ("", "docs", "doc") and name.lower().split(".")[0] in CHANGELOG_NAMES
+
+
 def _release_metadata(inp: RunInput) -> Outcome:
     """A built-in check, like RepNix's release check: nothing to install."""
     ctx = inp.ctx
@@ -363,11 +428,77 @@ def _release_metadata(inp: RunInput) -> Outcome:
     for key in ("description", "readme", "license"):
         if project and key not in project and key not in dynamic:
             add(f"missing-{key}", f"[project] has no {key}.", f"Add project.{key} so PyPI shows it.")
-    changelogs = [
-        f for f in ctx.files if "/" not in f and f.lower().split(".")[0] in ("changelog", "changes", "history", "news")
-    ]
+    changelogs = [f for f in ctx.files if _is_changelog(f)]
     if not changelogs and not ctx.has_file("changelog.d") and "towncrier" not in ctx.tool:
-        add("missing-changelog", "No changelog file was found.", "Add CHANGELOG.md, or use towncrier fragments.")
+        add(
+            "missing-changelog",
+            "No changelog file was found.",
+            "Add CHANGELOG.md (or docs/releases.md), or use towncrier fragments.",
+        )
+    return Outcome(findings=findings)
+
+
+PYPA_PUBLISH = re.compile(r"uses:\s*['\"]?pypa/gh-action-pypi-publish@")
+CLI_PUBLISH = re.compile(r"\b(twine\s+upload|(uv|poetry|flit|hatch|pdm)\s+publish)\b")
+TOKEN_INPUT = re.compile(r"^\s*password:\s*\S", re.MULTILINE)
+ID_TOKEN_WRITE = re.compile(r"id-token:\s*['\"]?write\b|permissions:\s*['\"]?write-all\b")
+
+
+def _workflow_text(ctx: RepositoryContext, rel: str) -> str:
+    try:
+        text = (ctx.root / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return re.sub(r"(^|\s)#.*$", "", text, flags=re.MULTILINE)
+
+
+def publish_workflows(ctx: RepositoryContext) -> list[str]:
+    """Workflows that upload the package to PyPI (trusted publishing or a token)."""
+    found = []
+    for rel in ctx.workflow_files:
+        text = _workflow_text(ctx, rel)
+        if PYPA_PUBLISH.search(text) or CLI_PUBLISH.search(text):
+            found.append(rel)
+    return found
+
+
+def _publish_workflow(inp: RunInput) -> Outcome:
+    """Built-in: a workflow that publishes to PyPI should use trusted publishing (OIDC), not a stored token."""
+    findings: list[Finding] = []
+
+    def add(rel: str, kind: str, severity: str, message: str, remediation: str) -> None:
+        findings.append(
+            Finding(
+                provider="publish-workflow",
+                category="package-health",
+                type=kind,
+                severity=severity,  # type: ignore[arg-type]
+                message=message,
+                rule_id=f"publish-workflow/{kind}",
+                file=rel,
+                remediation=remediation,
+            )
+        )
+
+    docs = "https://docs.pypi.org/trusted-publishers/"
+    for rel in publish_workflows(inp.ctx):
+        text = _workflow_text(inp.ctx, rel)
+        if TOKEN_INPUT.search(text):
+            add(
+                rel,
+                "token-publishing",
+                "info",
+                "PyPI publishing uses a stored API token (`password:`).",
+                f"Register a trusted publisher on PyPI and drop the token ({docs}).",
+            )
+        elif not ID_TOKEN_WRITE.search(text):
+            add(
+                rel,
+                "missing-id-token",
+                "warning",
+                "This workflow publishes to PyPI but never grants `id-token: write`, which trusted publishing needs.",
+                f"Add `permissions: id-token: write` to the publishing job ({docs}).",
+            )
     return Outcome(findings=findings)
 
 
@@ -623,7 +754,20 @@ PROVIDERS: tuple[Provider, ...] = (
         run=_unittest,
         usage=r"-m\s+unittest\b",
         configured_check=_imports_unittest,
-        applies=lambda ctx: ctx.is_python and bool(ctx.test_files) and not _uses_pytest(ctx),
+        applies=lambda ctx: ctx.is_python and bool(ctx.test_files) and not _uses_pytest(ctx) and not test_script(ctx),
+    ),
+    Provider(
+        id="test-command",
+        name="Test command",
+        category="tests",
+        packages=(),
+        binary=None,
+        description="Runs the project's own test command ([tool.pyrepnix.tests] command, or tests/run.sh).",
+        docs="https://github.com/hamilton-sky/pyrepnix#configuration",
+        run=_test_command,
+        configured_check=lambda ctx, cfg: test_command(ctx, cfg) is not None,
+        applies=lambda ctx: test_script(ctx) is not None,
+        applies_by_config=lambda cfg: bool(cfg.test_command),
     ),
     # coverage
     Provider(
@@ -907,6 +1051,18 @@ PROVIDERS: tuple[Provider, ...] = (
         run=lambda inp: _validate_pyproject(inp),
         zero_config=True,
         applies=lambda ctx: _is_library(ctx) and ctx.has_file("pyproject.toml"),
+    ),
+    Provider(
+        id="publish-workflow",
+        name="PyPI publishing",
+        category="package-health",
+        packages=(),
+        binary=None,
+        description="Built-in check that a workflow publishing to PyPI uses trusted publishing.",
+        docs="https://docs.pypi.org/trusted-publishers/",
+        run=_publish_workflow,
+        zero_config=True,
+        applies=lambda ctx: bool(publish_workflows(ctx)),
     ),
     Provider(
         id="twine",

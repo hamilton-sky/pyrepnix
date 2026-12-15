@@ -234,7 +234,8 @@ def _provider_id(task: Task) -> str:
 
 
 def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> list[HealthResult]:
-    timeout = float(config.timeout_seconds)
+    slow = task.category in ("tests", "coverage")
+    timeout = float(config.tests_timeout_seconds if slow else config.timeout_seconds)
     provider = _provider_id(task)
     if task.unavailable:
         return [HealthResult(provider, task.name, task.category, "error", message=task.unavailable, scope=task.scope)]
