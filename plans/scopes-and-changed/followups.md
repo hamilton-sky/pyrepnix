@@ -25,3 +25,10 @@ What the run left for later: minor findings of passing reviews, the findings a l
 
 - 1. minor src/pyrepnix/check.py plan_tasks: `affected`/`kept` rely on `affected is not None` implying `narrow`; compute both in one `if narrow:` block. (no rule) (pair review)
 - 2. minor src/pyrepnix/check.py _changed_paths: "./" prefix for dash-leading paths is correct (regression test exists); no change needed. (no rule) (pair review)
+
+## feature review (left for later)
+
+- 1. minor src/pyrepnix/check.py (ticket 06): in `plan_tasks`, `affected` is built from the raw `changed` list while `kept` is filtered by `ctx.has_file`; a deleted or unwalked file inside a member still marks that member's pytest as affected. Build `affected` from `kept`. (rule: spec.md Story 4) (feature review)
+- 2. minor src/pyrepnix/check.py (ticket 03): temp dir names via re.sub can collide for `a/b` vs `a_b`. In followups.md. (no rule) (feature review)
+- 3. minor src/pyrepnix/reporting/reporters.py (ticket 04): Markdown scope tag only when the finding has a location. In followups.md. (no rule) (feature review)
+- 4. minor src/pyrepnix/repository/changes.py (ticket 05): `{base}...HEAD` has no trailing `--`; renames report only the new path. In followups.md. (no rule) (feature review)
