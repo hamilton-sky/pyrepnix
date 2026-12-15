@@ -20,3 +20,8 @@ What the run left for later: minor findings of passing reviews, the findings a l
 - 2. minor src/pyrepnix/repository/changes.py: run_command truncates stdout at 8 MiB (MAX_OUTPUT). A NUL-separated list cut at that limit would silently drop changed paths. Unrealistic for file-name lists, but a length guard that raises would close it. (no rule) (pair review)
 - 3. minor src/pyrepnix/repository/changes.py: git inherits the caller's environment (GIT_DIR, GIT_*) and a repository's own config (core.fsmonitor, hooks), and either can run code or point git at another tree. Outside the ticket's stated boundary (base); inherent to running git in an untrusted checkout. Consider noting it in the risks. (no rule) (pair review)
 - 4. minor src/pyrepnix/repository/changes.py: a renamed file only returns its new path, so the old path's scope is not marked changed. Ticket 06 should know this, or pass --no-renames. (no rule) (pair review)
+
+## 06-check-changed (left for later)
+
+- 1. minor src/pyrepnix/check.py plan_tasks: `affected`/`kept` rely on `affected is not None` implying `narrow`; compute both in one `if narrow:` block. (no rule) (pair review)
+- 2. minor src/pyrepnix/check.py _changed_paths: "./" prefix for dash-leading paths is correct (regression test exists); no change needed. (no rule) (pair review)
