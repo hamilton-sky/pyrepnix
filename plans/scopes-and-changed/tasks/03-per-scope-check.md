@@ -1,7 +1,7 @@
 # Run pytest per scope and attribute results and findings to scopes
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 01, 02
 Test first: yes
 Level: 3
@@ -67,3 +67,7 @@ prints passed
 floor guard: the diff weakens the bar instead of meeting it
 suppress: src/pyrepnix/check.py: status,  # type: ignore[arg-type]
 if a finding is intended, the ticket needs a line like: Floor: allow <category>
+
+## Review fixes
+
+Floor guard (`# type: ignore[arg-type]` on `status` in `check.py`): the reformatted `HealthResult(...)` call moved the pre-existing ignore onto a new line. Fixed without any suppression: `status` is now annotated `Status` (imported from `core.models`), so the ignore is gone. `ruff check`, `ruff format --check`, `mypy` clean; `python -m pytest -q` printed `134 passed`; `tests/test_check_scopes.py tests/test_cli.py tests/test_outputs.py` printed `27 passed`; `pyrepnix check` printed `healthy — 0 findings`.

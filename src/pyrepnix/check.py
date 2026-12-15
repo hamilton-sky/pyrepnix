@@ -15,7 +15,7 @@ from pyrepnix import __version__
 from pyrepnix.config.baseline import read_baseline
 from pyrepnix.config.settings import Config, CustomCheck
 from pyrepnix.core.categories import CATEGORY_IDS
-from pyrepnix.core.models import Finding, HealthResult, severity_at_least
+from pyrepnix.core.models import Finding, HealthResult, Status, severity_at_least
 from pyrepnix.providers.base import Outcome, Provider, RunInput, detect, install_hint, resolve_command
 from pyrepnix.providers.catalog import PROVIDERS
 from pyrepnix.providers.normalizers import generic_failure
@@ -199,7 +199,7 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> H
         return HealthResult(
             provider, task.name, task.category, "error", outcome.findings, duration, outcome.error, command, task.scope
         )
-    status = "pass"
+    status: Status = "pass"
     if outcome.findings:
         status = (
             "fail"
@@ -212,7 +212,7 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> H
         provider,
         task.name,
         task.category,
-        status,  # type: ignore[arg-type]
+        status,
         outcome.findings,
         duration,
         outcome.warning,
