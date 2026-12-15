@@ -98,3 +98,11 @@ plans/scopes-and-changed/acceptance/test_story_4_check_only_what_changed.py:366:
 =========================== short test summary info ============================
 FAILED plans/scopes-and-changed/acceptance/test_story_4_check_only_what_changed.py::test_fresh_repository_without_a_commit
 1 failed, 35 passed in 5.33s
+
+## Ask: po
+
+The acceptance test `test_fresh_repository_without_a_commit` (plans/scopes-and-changed/acceptance/test_story_4_check_only_what_changed.py, line ~362) stages `pyproject.toml` and `src/solo/core.py` and expects ruff to get exactly `src/solo/__init__.py`, `src/solo/core.py` and `tests/test_solo.py`. spec.md Story 4 (line 52) and the Decisions entry "Root config change and file-level providers" say that when a root config file such as `pyproject.toml` changed, the file-level providers run on `.` exactly as without `--changed`. A staged `pyproject.toml` is a changed root config file, so ruff correctly gets `.` and the test cannot pass without breaking the spec.
+
+What I checked: ran the Story 4 acceptance file (35 passed, 1 failed, only this test); the implementation follows spec line 52 and the brief's Decided line. All other Story 4 tests pass.
+
+Options: (a) the tester changes the test to stage a non-config file (for example only `src/solo/core.py`) so the three-file expectation holds; (b) the po changes the spec so a config change in a fresh repository narrows the run (contradicts the brief's Decided line). Recommend (a).
