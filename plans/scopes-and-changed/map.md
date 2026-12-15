@@ -42,3 +42,4 @@ pyrepnix knows about workspace scopes. `detect_repository` finds the root scope 
 05 — `repository/changes.py`: `changed_files(root, base, timeout)` runs four git calls via run_command (unstaged, staged, untracked, `base...HEAD`), refuses a leading `-` base, verifies it as a commit, returns sorted relative posix paths including deleted ones; filtering is ticket 06's.
 06 — `check --changed [BASE]`: `plan_tasks(changed=)` gives file-level providers (`Provider.file_types`) only their changed files or a `skipped` result, pytest only in affected scopes; a changed root config file runs everything as without `--changed`; baseline flags exit 2 with it.
 07 — README Monorepos and workspaces section, commands row, Roadmap line removed; CHANGELOG bullets for scopes and --changed.
+08 — bar run on pyrepnix: pytest 159 passed (0), pyrepnix check healthy (0), bar test 1 passed (0).
