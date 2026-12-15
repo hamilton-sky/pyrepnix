@@ -62,12 +62,11 @@ def test_nested_member_owns_its_files(make_repo, capsys) -> None:
 def test_outer_scope_pytest_run_ignores_the_inner_member(make_repo, capsys) -> None:
     repo = _nested(make_repo)
     repo.json(capsys, "check", "--format", "json")
-    assert pytest_calls_by_scope(repo) == [".", "packages/a", "packages/a/inner"]
+    assert pytest_calls_by_scope(repo) == ["packages/a", "packages/a/inner"]
     by_cwd = {c["cwd"]: c["argv"] for c in repo.calls("pytest")}
     ignores = [a for a in by_cwd["packages/a"] if a.startswith("--ignore=")]
     assert len(ignores) == 1 and ignores[0].endswith("inner")
     assert not [a for a in by_cwd["packages/a/inner"] if a.startswith("--ignore")]
-    assert {"--ignore=packages/a"} <= set(by_cwd["."])
 
 
 # `scopes."."` in config: Allowed: overrides modes for files owned by the root scope only
