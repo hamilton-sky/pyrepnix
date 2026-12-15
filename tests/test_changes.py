@@ -13,7 +13,7 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git o
 
 
 def git(root: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)  # noqa: S607
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
 
 
 def init(root: Path, *, commit: bool = True) -> Path:

@@ -8,3 +8,4 @@ ticket number. Never edit or delete another line. Keep it short; a human prunes 
 - (02) Story 2 acceptance `test_bad_mode_in_scope_exits_2` expects `one of off, optional` while the existing message is `required, optional, off`; left as is.
 - (03) Fake tools in tests can log `os.getcwd()` to prove per-scope cwd (see tests/test_check_scopes.py); `Finding.fingerprint` and `id` only compute when empty, use `with_scope`.
 - (04) GitHub annotation title keeps a literal comma (acceptance expects `pytest (tests, packages/a)`); po ruled `test_bad_mode_in_scope_exits_2` wrong, tester to relax it.
+- (05) Git tests build repos with `subprocess.run` argv lists and must not use the `repo` fixture (it sets PATH=/nonexistent); `changed_files` includes deleted paths, ticket 06 must filter.

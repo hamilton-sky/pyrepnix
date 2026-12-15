@@ -1,7 +1,7 @@
 # Read the changed files from git safely
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: —
 Test first: yes
 Level: 3
@@ -43,3 +43,13 @@ prints passed
 - `src/pyrepnix/runners/command.py` (`run_command`) — read-only
 
 ## Answer
+
+**Built**: `src/pyrepnix/repository/changes.py` (`ChangedFilesError`, `changed_files`), `tests/test_changes.py` (10 tests; test-only commit made first and failed on the missing module).
+
+**Proof**: `python -m pytest tests/test_changes.py -q` printed `10 passed`; `python -m pytest -q` printed `147 passed`; `ruff check . && ruff format --check .` clean; `mypy` printed `Success: no issues found in 28 source files`. Needs git on the PATH (module skips otherwise).
+
+**Decisions**: one `_collect` helper maps timeout, spawn error and non-zero exit to `ChangedFilesError` with the last 5 lines of git output. A leading-`-` base is refused before any `run_command` call. The verify step uses `<base>^{commit}` as the ticket says.
+
+**Shortcuts taken**: none. Non-UTF-8 names and output past `run_command`'s 8 MiB cut are altered or cut silently by `run_command`; not handled here.
+
+**For later tickets**: `changed_files` returns paths relative to `root`, sorted, posix, unfiltered (deleted files are included, since `git diff --name-only` lists them): ticket 06 must filter by existence and file type. Import the module as `pyrepnix.repository.changes` and patch `changes.run_command` in tests.
