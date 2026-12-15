@@ -157,6 +157,17 @@ def test_edit_gives_each_file_level_provider_only_that_file(tmp_path: Path, caps
         assert all("src/demo/other.py" not in argv for argv in repo.calls(tool))
 
 
+def test_dash_leading_file_names_are_not_read_as_options(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = make_single(tmp_path)
+    repo.write("--version.py")
+    repo.write("-w.py")
+    code, _ = repo.json(capsys, "check", "--changed")
+    assert code == 0
+    for tool, sub in (("ruff", "check"), ("ruff", "format"), ("black", None), ("isort", None), ("codespell", None)):
+        [argv] = repo.calls(tool, sub)
+        assert argv[-2:] == ["./--version.py", "./-w.py"], (tool, argv)
+
+
 def test_without_changed_every_command_is_unchanged(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo = make_single(tmp_path)
     repo.write("src/demo/__init__.py", "VALUE = 3\n")
