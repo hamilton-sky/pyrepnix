@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 (2026-12-15)
+
+- Prevent category-specific checks from overwriting or pruning unrelated baseline findings.
+- Omit the resolved count for partial or incomplete checks and report malformed baseline data clearly.
+- Make the file-permissions test respect the environment's umask.
+
 ## 0.2.1 (2026-12-15)
 
 Gaps found by running 0.2.0's `setup --yes` and then `check` on a real repository:
