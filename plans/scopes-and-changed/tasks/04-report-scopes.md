@@ -1,7 +1,7 @@
 # Show scopes and skipped providers in every check report format
 
 Type: task
-Status: resolved
+Status: open
 Blocked by: 03
 Test first: yes
 Level: 2
@@ -57,3 +57,44 @@ prints passed
 **Shortcuts taken**: none.
 
 **For later tickets**: ticket 06 can set `status="skipped"` with a `message` on a scoped result and text output shows it without `--details`. A skipped result's message prints up to 4 lines. Markdown `## name` sections do not list skipped results (unchanged).
+
+## Review findings (round 1, checkpoint, acceptance tests)
+
+the acceptance tests its `Acceptance:` line maps to it fail at the checkpoint, with every ticket since the last one built.
+
+the acceptance tests this ticket's `Acceptance:` line maps to it fail: `python -m pytest plans/scopes-and-changed/acceptance/test_story_2_configure_a_scope.py plans/scopes-and-changed/acceptance/test_story_3_tests_per_package.py -q`. the tester wrote them from spec.md, so make them pass; you cannot change them. if one asks for something spec.md does not say, add `## Ask: po` naming the test and the spec line, and stop. the last lines:
+
+............F.........F..                                                [100%]
+=================================== FAILURES ===================================
+________________________ test_bad_mode_in_scope_exits_2 ________________________
+
+workspace = <helpers.Repo object at 0x7f940d844050>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f940d846b30>
+
+    def test_bad_mode_in_scope_exits_2(workspace, capsys) -> None:
+        append(workspace, "pyproject.toml", '\n[tool.pyrepnix.scopes."packages/a"]\ncategories = { tests = "maybe" }\n')
+        code, _, err = workspace.run(capsys, "check")
+        assert code == 2
+>       assert err.startswith("pyrepnix: invalid configuration: Category 'tests' mode must be one of off, optional")
+E       assert False
+E        +  where False = <built-in method startswith of str object at 0x7f940d7a2b80>("pyrepnix: invalid configuration: Category 'tests' mode must be one of off, optional")
+E        +    where <built-in method startswith of str object at 0x7f940d7a2b80> = "pyrepnix: invalid configuration: Category 'tests' mode must be one of required, optional, off.\n".startswith
+
+plans/scopes-and-changed/acceptance/test_story_2_configure_a_scope.py:145: AssertionError
+__________________ test_github_annotation_title_carries_scope __________________
+
+workspace = <helpers.Repo object at 0x7f940d8869d0>
+capsys = <_pytest.capture.CaptureFixture object at 0x7f940d884850>
+
+    def test_github_annotation_title_carries_scope(workspace, capsys) -> None:
+        workspace.tool("pytest", by_cwd={"packages/a": (A_FAIL, 1)})
+        code, out, _ = workspace.run(capsys, "check", "--format", "github")
+        assert code == 1
+>       assert "title=pytest (tests, packages/a)" in out
+E       AssertionError: assert 'title=pytest (tests, packages/a)' in '::error file=packages/a/tests/test_pkg_a.py,title=pytest (tests%2C packages/a)::tests/test_pkg_a.py::test_ok: assert False\n'
+
+plans/scopes-and-changed/acceptance/test_story_3_tests_per_package.py:98: AssertionError
+=========================== short test summary info ============================
+FAILED plans/scopes-and-changed/acceptance/test_story_2_configure_a_scope.py::test_bad_mode_in_scope_exits_2
+FAILED plans/scopes-and-changed/acceptance/test_story_3_tests_per_package.py::test_github_annotation_title_carries_scope
+2 failed, 23 passed in 2.70s
