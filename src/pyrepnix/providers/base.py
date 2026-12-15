@@ -33,6 +33,13 @@ class RunInput:
     """The resolved base command for the provider's binary (may be prefixed with `uv run` etc.)."""
     timeout: float
     tmp: Path
+    scope: str | None = None
+    paths: list[str] | None = None
+    """Changed files for a file-level provider under `check --changed`; None runs the usual command."""
+
+    @property
+    def cwd(self) -> Path:
+        return self.ctx.root if self.scope in (None, ".") else self.ctx.root / self.scope
 
 
 @dataclass
@@ -77,6 +84,8 @@ class Provider:
     """Exit codes that mean the fixer ran."""
     fix_targets: Callable[[RepositoryContext], list[str]] | None = None
     """Paths appended after `fixer`, when they depend on the repository."""
+    file_types: tuple[str, ...] | None = None
+    """None: whole-program. Suffixes of the files the provider can take one by one; `("*",)` is any file."""
 
     @property
     def categories(self) -> tuple[str, ...]:

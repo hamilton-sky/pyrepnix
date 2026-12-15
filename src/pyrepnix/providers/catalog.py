@@ -21,7 +21,7 @@ Parser = Callable[[str, str], list[Finding]]
 
 
 def _exec(inp: RunInput, extra: list[str]) -> CommandResult:
-    return run_command([*inp.command, *extra], inp.ctx.root, inp.timeout)
+    return run_command([*inp.command, *extra], inp.cwd, inp.timeout)
 
 
 def _failed_to_run(result: CommandResult, name: str) -> str | None:
@@ -40,11 +40,18 @@ def simple(
     *,
     finding_codes: tuple[int, ...] = (1,),
     stream: str = "stdout",
+    changed_args: Callable[[RepositoryContext, list[str]], list[str]] | None = None,
 ) -> Callable[[RunInput], Outcome]:
-    """A runner for tools that print their findings and exit non-zero when there are any."""
+    """A runner for tools that print their findings and exit non-zero when there are any.
+
+    `changed_args` builds the arguments for explicit files when the run has `inp.paths`.
+    """
 
     def runner(inp: RunInput) -> Outcome:
-        result = _exec(inp, args(inp.ctx))
+        if inp.paths is not None and changed_args is not None:
+            result = _exec(inp, changed_args(inp.ctx, inp.paths))
+        else:
+            result = _exec(inp, args(inp.ctx))
         error = _failed_to_run(result, name)
         if error:
             return Outcome(error=error, commands=[result])
@@ -110,6 +117,22 @@ RUFF_FORMAT_PATTERNS = (
 PYTEST_ARGS = ["-q", "-rfE", "--no-header", "-p", "no:cacheprovider", "--color=no"]
 
 
+def _pytest(inp: RunInput) -> Outcome:
+    ignores = []
+    if inp.scope is not None:
+        base = "" if inp.scope == "." else inp.scope + "/"
+        ignores = [
+            f"--ignore={s.path[len(base) :]}"
+            for s in inp.ctx.scopes
+            if s.path != inp.scope and s.path.startswith(base) and s.path != "."
+        ]
+    outcome = _pytest_outcome(_exec(inp, [*PYTEST_ARGS, *ignores]), inp.cwd)
+    for finding in outcome.findings:
+        if inp.scope not in (None, ".") and finding.file and inp.ctx.has_file(f"{inp.scope}/{finding.file}"):
+            finding.file = f"{inp.scope}/{finding.file}"
+    return outcome
+
+
 def _pytest_outcome(result: CommandResult, root: Path) -> Outcome:
     error = _failed_to_run(result, "pytest")
     if error:
@@ -126,10 +149,6 @@ def _pytest_outcome(result: CommandResult, root: Path) -> Outcome:
             finding.category = "tests"
         return Outcome(findings=findings, commands=[result])
     return Outcome(error=f"pytest exited with code {result.exit_code}.\n{result.output[-2000:]}", commands=[result])
-
-
-def _pytest(inp: RunInput) -> Outcome:
-    return _pytest_outcome(_exec(inp, PYTEST_ARGS), inp.ctx.root)
 
 
 def _coverage_run(inp: RunInput) -> tuple[CommandResult, dict[str, str]]:
@@ -400,6 +419,13 @@ def _bandit_args(ctx: RepositoryContext) -> list[str]:
     return args
 
 
+def _bandit_changed_args(ctx: RepositoryContext, paths: list[str]) -> list[str]:
+    args = ["-f", "json", "-q", *paths]
+    if "bandit" in ctx.tool:
+        args[:0] = ["-c", "pyproject.toml"]
+    return args
+
+
 def _pip_audit_args(ctx: RepositoryContext) -> list[str]:
     args = ["-f", "json", "--progress-spinner", "off"]
     if ctx.has_file("requirements.txt") and ctx.venv_bin is None:
@@ -457,7 +483,17 @@ PROVIDERS: tuple[Provider, ...] = (
             "Ruff",
             lambda ctx: ["check", "--output-format", "json", "--no-fix", "--exit-zero", *ruff_targets(ctx)],
             n.ruff_check,
+            changed_args=lambda ctx, paths: [
+                "check",
+                "--output-format",
+                "json",
+                "--no-fix",
+                "--exit-zero",
+                "--force-exclude",
+                *paths,
+            ],
         ),
+        file_types=(".py", ".pyi"),
         fixer=("check", "--fix"),
         fix_targets=ruff_targets,
         fixer_ok=(0, 1),
@@ -508,7 +544,9 @@ PROVIDERS: tuple[Provider, ...] = (
             "Ruff formatter",
             lambda ctx: ["format", "--check", "."],
             lambda out, root: n.reformat_lines("ruff-format", out, RUFF_FORMAT_PATTERNS, root, "ruff format"),
+            changed_args=lambda ctx, paths: ["format", "--check", "--force-exclude", *paths],
         ),
+        file_types=(".py", ".pyi"),
         fixer=("format", "."),
         tool_sections=("ruff.format",),
         usage=r"ruff\s+format|id:\s*ruff-format\b",
@@ -527,7 +565,9 @@ PROVIDERS: tuple[Provider, ...] = (
             lambda ctx: ["--check", "."],
             lambda out, root: n.reformat_lines("black", out, r"^would reformat (?P<file>.+)$", root, "black ."),
             stream="stderr",
+            changed_args=lambda ctx, paths: ["--check", *paths],
         ),
+        file_types=(".py", ".pyi"),
         fixer=(".",),
         tool_sections=("black",),
         usage=r"(^|[\s/'\"])black([\s'\"]|$)|id:\s*black\b",
@@ -547,7 +587,9 @@ PROVIDERS: tuple[Provider, ...] = (
                 "isort", out, r"^ERROR: (?P<file>.+?) Imports are incorrectly sorted", root, "isort ."
             ),
             stream="both",
+            changed_args=lambda ctx, paths: ["--check-only", "--filter-files", *paths],
         ),
+        file_types=(".py", ".pyi"),
         fixer=(".",),
         tool_sections=("isort",),
         config_files=(".isort.cfg",),
@@ -671,7 +713,8 @@ PROVIDERS: tuple[Provider, ...] = (
         binary="bandit",
         description="Finds common security issues in Python source code.",
         docs="https://bandit.readthedocs.io/",
-        run=simple("Bandit", _bandit_args, n.bandit),
+        run=simple("Bandit", _bandit_args, n.bandit, changed_args=_bandit_changed_args),
+        file_types=(".py",),
         tool_sections=("bandit",),
         config_files=(".bandit",),
         usage=r"(^|[\s/'\"])bandit([\s'\"]|$)",
@@ -775,7 +818,15 @@ PROVIDERS: tuple[Provider, ...] = (
         binary="codespell",
         description="Finds common misspellings in code and docs.",
         docs="https://github.com/codespell-project/codespell",
-        run=simple("codespell", lambda ctx: [], n.codespell, finding_codes=(1, 65), stream="both"),
+        run=simple(
+            "codespell",
+            lambda ctx: [],
+            n.codespell,
+            finding_codes=(1, 65),
+            stream="both",
+            changed_args=lambda ctx, paths: list(paths),
+        ),
+        file_types=("*",),
         fixer=("-w",),
         fixer_ok=(0, 65),
         tool_sections=("codespell",),

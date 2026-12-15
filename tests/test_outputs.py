@@ -79,3 +79,62 @@ def test_release_metadata_flags_missing_fields(repo, capsys) -> None:
 
 def test_not_a_python_project(tmp_path, capsys) -> None:
     assert main(["-C", str(tmp_path), "check"]) == 2
+
+
+# --- scopes in check reports ---------------------------------------------------------------
+
+
+def _scoped_run(repo):
+    from pyrepnix.check import HealthRun
+    from pyrepnix.core.models import Finding, HealthResult
+    from pyrepnix.repository.detect import detect_repository
+
+    finding = Finding("ruff", "lint", "E1", "error", "bad thing", file="a.py", line=3, scope="pkg/a")
+    results = [
+        HealthResult("ruff", "Ruff", "lint", "fail", [finding], scope="pkg/a"),
+        HealthResult("pytest", "pytest", "tests", "error", message="boom", scope="pkg/b"),
+        HealthResult("bandit", "Bandit", "security", "skipped", message="no changed files", scope="pkg/a"),
+        HealthResult("mypy", "Mypy", "types", "pass"),
+    ]
+    return HealthRun(detect_repository(repo.root), results, 1, missing_required=["tests@pkg/b", "lint"])
+
+
+def test_scoped_text_report(repo) -> None:
+    from pyrepnix.reporting.reporters import render_check
+    from pyrepnix.reporting.terminal import Painter
+
+    out = render_check(_scoped_run(repo), Painter(False), details=False)
+    assert "Ruff [pkg/a]" in out and "pytest [pkg/b]" in out and "Mypy " in out and "Mypy [" not in out
+    assert "no changed files" in out
+    details = render_check(_scoped_run(repo), Painter(False), details=True)
+    assert "error a.py:3 [pkg/a] bad thing" in details
+    assert "✘ Tests is required in pkg/b but has no active provider. Run `pyrepnix audit`." in out
+    assert "✘ Linting is required but has no active provider." in out
+
+
+def test_scoped_sarif_github_markdown(repo) -> None:
+    from pyrepnix.reporting.reporters import render_github, render_markdown, render_sarif
+
+    run_ = _scoped_run(repo)
+    [item] = json.loads(render_sarif(run_))["runs"][0]["results"]
+    assert item["properties"] == {"scope": "pkg/a"}
+    github = render_github(run_).splitlines()
+    assert any("title=ruff (lint%2C pkg/a)" in line for line in github)
+    assert any("title=pytest (tests%2C pkg/b)" in line for line in github)
+    md = render_markdown(run_)
+    assert "| Category | Provider | Scope | Status | Findings |" in md
+    assert "| Linting | Ruff | pkg/a | fail | 1 |" in md and "| Type safety | Mypy |  | pass | 0 |" in md
+    assert "`a.py:3` (pkg/a) bad thing" in md
+
+
+def test_single_package_reports_have_no_scope(repo, capsys) -> None:
+    repo.tool("ruff", stdout="[]")
+    repo.tool("pytest", stdout="FAILED tests/test_demo.py::test_ok - boom\n", exit_code=1)
+    _, text = run(repo, capsys, "check", "--details")
+    assert "[" not in text.replace("[baseline]", "")
+    _, sarif = run(repo, capsys, "check", "--format", "sarif")
+    assert "properties" not in sarif
+    _, github = run(repo, capsys, "check", "--format", "github")
+    assert github and "title=pytest (tests)" in github
+    _, md = run(repo, capsys, "check", "--format", "markdown")
+    assert "Scope" not in md and "| Category | Provider | Status | Findings |" in md

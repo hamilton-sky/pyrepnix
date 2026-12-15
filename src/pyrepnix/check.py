@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
@@ -14,12 +15,29 @@ from pyrepnix import __version__
 from pyrepnix.config.baseline import read_baseline
 from pyrepnix.config.settings import Config, CustomCheck
 from pyrepnix.core.categories import CATEGORY_IDS
-from pyrepnix.core.models import Finding, HealthResult, severity_at_least
+from pyrepnix.core.models import Finding, HealthResult, Status, severity_at_least
 from pyrepnix.providers.base import Outcome, Provider, RunInput, detect, install_hint, resolve_command
 from pyrepnix.providers.catalog import PROVIDERS, coverage_with_tests
 from pyrepnix.providers.normalizers import generic_failure
 from pyrepnix.repository.detect import RepositoryContext
+from pyrepnix.repository.scopes import scope_of
 from pyrepnix.runners.command import run_command
+
+ROOT_CONFIG_FILES = frozenset(
+    {
+        "pyproject.toml",
+        "uv.lock",
+        "poetry.lock",
+        "pdm.lock",
+        "setup.cfg",
+        "tox.ini",
+        "ruff.toml",
+        ".ruff.toml",
+        "mypy.ini",
+        "pyrepnix.toml",
+        ".pre-commit-config.yaml",
+    }
+)
 
 
 @dataclass
@@ -76,20 +94,46 @@ class Task:
     command: list[str] | None = None
     custom: CustomCheck | None = None
     unavailable: str | None = None
+    scope: str | None = None
+    paths: list[str] | None = None
+    skip: str | None = None
     tests: Task | None = None
     """The pytest task whose run this coverage task shares (one suite run, two results)."""
 
 
+def _changed_paths(provider: Provider, ctx: RepositoryContext, kept: list[str]) -> list[str]:
+    suffixes = provider.file_types or ()
+    found = [p for p in kept if "*" in suffixes or p.endswith(suffixes)]
+    if provider.id == "bandit":
+        source = set(ctx.source_files)
+        found = [p for p in found if p in source]
+    return [f"./{p}" if p.startswith("-") else p for p in found]
+
+
 def plan_tasks(
-    ctx: RepositoryContext, config: Config, only: str | Collection[str] | None = None
+    ctx: RepositoryContext,
+    config: Config,
+    only: str | Collection[str] | None = None,
+    changed: Collection[str] | None = None,
 ) -> tuple[list[Task], list[str]]:
     """Choose what to run. Returns the tasks and the required categories with no active provider.
 
     `only` is one category, several, or None for all. An empty collection selects nothing.
+    `changed` (paths relative to the root) narrows file-level providers and per-scope pytest to what changed,
+    unless a root config file is among them: then everything runs as without it.
     """
+    narrow = changed is not None and not any(p in ROOT_CONFIG_FILES for p in changed)
+    kept: list[str] = []
+    affected: set[str | None] | None = None
+    if changed is not None and narrow:
+        kept = sorted(p for p in changed if ctx.has_file(p))
+        affected = {".", *(scope_of(p, ctx.scopes) for p in changed)}
+    scoped_tests: set[str] = set()
     wanted: frozenset[str] | None = None if only is None else frozenset([only] if isinstance(only, str) else only)
     tasks: list[Task] = []
     covered: set[str] = set()
+    workspace = len(ctx.scopes) > 1
+    paths: list[str | None] = [s.path for s in ctx.scopes] or [None]
     for provider in PROVIDERS:
         detection = detect(provider, ctx, config)
         if not detection.active:
@@ -97,7 +141,7 @@ def plan_tasks(
         covered.update(provider.categories)
         if provider.run is None:
             continue  # audit-only: runs as part of another provider (e.g. Hypothesis inside pytest)
-        if config.mode(provider.category) == "off":
+        if all(config.mode(provider.category, path) == "off" for path in paths):
             continue
         if wanted is not None and wanted.isdisjoint(provider.categories):
             continue
@@ -109,7 +153,31 @@ def plan_tasks(
                 f"{provider.name} is declared but its `{provider.binary}` command was not found. "
                 f"Install the project's dev dependencies, or run: {install_hint(ctx, str(package))}"
             )
-        tasks.append(Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable))
+        if workspace and provider.id == "pytest":
+            for scope in ctx.scopes:
+                if scope.has_tests and config.mode(provider.category, scope.path) != "off":
+                    scoped_tests.add(scope.path)
+                    if affected is not None and scope.path not in affected:
+                        continue
+                    tasks.append(
+                        Task(
+                            f"{provider.id}@{scope.path}",
+                            provider.name,
+                            provider.category,
+                            provider,
+                            command,
+                            unavailable=unavailable,
+                            scope=scope.path,
+                        )
+                    )
+            continue
+        task = Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable)
+        if narrow and provider.file_types is not None:
+            task.paths = _changed_paths(provider, ctx, kept)
+            if not task.paths:
+                task.paths = None
+                task.skip = f"no changed file matches {provider.name}"
+        tasks.append(task)
     for custom in config.custom_checks:
         if config.mode(custom.category) == "off" or (wanted is not None and custom.category not in wanted):
             continue
@@ -119,14 +187,27 @@ def plan_tasks(
     missing = [
         c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (wanted is None or c in wanted)
     ]
+    for scope in ctx.scopes:
+        for category in CATEGORY_IDS:
+            if config.scope_modes.get(scope.path, {}).get(category) != "required":
+                continue
+            if wanted is not None and category not in wanted:
+                continue
+            if category not in covered or (category == "tests" and workspace and scope.path not in scoped_tests):
+                missing.append(f"{category}@{scope.path}")
     return tasks, missing
 
 
 def _share_test_run(tasks: list[Task]) -> list[Task]:
-    """pytest and coverage.py both run the suite; when both are planned, run it once under coverage."""
+    """pytest and coverage.py both run the suite; when both are planned, run it once under coverage.
+
+    Only for a single-package run: in a workspace pytest runs once per scope and coverage once at the root.
+    """
     by_id = {t.id: t for t in tasks}
     pytest, coverage = by_id.get("pytest"), by_id.get("coverage")
-    if pytest is None or coverage is None or pytest.unavailable or coverage.unavailable:
+    if pytest is None or coverage is None:
+        return tasks
+    if pytest.unavailable or coverage.unavailable or pytest.skip or coverage.skip or pytest.scope or coverage.scope:
         return tasks
     coverage.tests = pytest
     return [t for t in tasks if t is not pytest]
@@ -148,11 +229,18 @@ def _run_custom(custom: CustomCheck, ctx: RepositoryContext, timeout: float) -> 
     return Outcome(findings=[finding], commands=[result])
 
 
+def _provider_id(task: Task) -> str:
+    return task.provider.id if task.provider is not None else task.id
+
+
 def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> list[HealthResult]:
     timeout = float(config.timeout_seconds)
+    provider = _provider_id(task)
     if task.unavailable:
-        return [HealthResult(task.id, task.name, task.category, "error", message=task.unavailable)]
-    task_tmp = tmp / task.id
+        return [HealthResult(provider, task.name, task.category, "error", message=task.unavailable, scope=task.scope)]
+    if task.skip:
+        return [HealthResult(provider, task.name, task.category, "skipped", message=task.skip, scope=task.scope)]
+    task_tmp = tmp / re.sub(r"[^\w.-]", "_", task.id)
     task_tmp.mkdir(parents=True, exist_ok=True)
     tests_outcome: Outcome | None = None
     try:
@@ -163,28 +251,36 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> l
             tests_outcome, outcome = coverage_with_tests(RunInput(ctx, config, task.command, timeout, task_tmp))
         else:
             assert task.provider is not None and task.provider.run is not None and task.command is not None
-            outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp))
+            outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp, task.scope, task.paths))
     except Exception as error:  # a broken parser must not take down the whole run
         outcome = Outcome(error=f"{task.name} failed unexpectedly: {error!r}")
         if task.tests is not None:
             tests_outcome = Outcome(error=f"{task.tests.name} failed unexpectedly: {error!r}")
-    results = [_result(task, outcome, config)]
+    results = [_result(task, outcome, ctx, config)]
     if task.tests is not None and tests_outcome is not None:
-        results.insert(0, _result(task.tests, tests_outcome, config))
+        results.insert(0, _result(task.tests, tests_outcome, ctx, config))
     return results
 
 
-def _result(task: Task, outcome: Outcome, config: Config) -> HealthResult:
+def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config) -> HealthResult:
+    provider = _provider_id(task)
     duration = sum(c.duration_ms for c in outcome.commands)
     command = outcome.commands[0].args if outcome.commands else None
     for finding in outcome.findings:
         if finding.type == "check-failed":
             finding.category = task.category
+    if len(ctx.scopes) > 1:
+        kept = []
+        for finding in outcome.findings:
+            finding.with_scope(task.scope if task.scope is not None else scope_of(finding.file, ctx.scopes))
+            if config.mode(finding.category, finding.scope) != "off":
+                kept.append(finding)
+        outcome.findings = kept
     if outcome.error:
         return HealthResult(
-            task.id, task.name, task.category, "error", outcome.findings, duration, outcome.error, command
+            provider, task.name, task.category, "error", outcome.findings, duration, outcome.error, command, task.scope
         )
-    status = "pass"
+    status: Status = "pass"
     if outcome.findings:
         status = (
             "fail"
@@ -193,7 +289,17 @@ def _result(task: Task, outcome: Outcome, config: Config) -> HealthResult:
         )
     elif outcome.warning:
         status = "warn"
-    return HealthResult(task.id, task.name, task.category, status, outcome.findings, duration, outcome.warning, command)  # type: ignore[arg-type]
+    return HealthResult(
+        provider,
+        task.name,
+        task.category,
+        status,
+        outcome.findings,
+        duration,
+        outcome.warning,
+        command,
+        task.scope,
+    )
 
 
 def run_check(
@@ -201,8 +307,9 @@ def run_check(
     config: Config,
     only: str | Collection[str] | None = None,
     use_baseline: bool = True,
+    changed: Collection[str] | None = None,
 ) -> HealthRun:
-    tasks, missing = plan_tasks(ctx, config, only)
+    tasks, missing = plan_tasks(ctx, config, only, changed)
     with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp, ThreadPoolExecutor(max_workers=config.jobs) as pool:
         results = [r for batch in pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks) for r in batch]
     order = {c: i for i, c in enumerate(CATEGORY_IDS)}

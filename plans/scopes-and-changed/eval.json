@@ -1,0 +1,297 @@
+{
+  "active_minutes": 46,
+  "brainstorm": null,
+  "codeintel": null,
+  "driver": "person",
+  "feature": "scopes-and-changed",
+  "feature_flow": "0.55.0",
+  "generated": "2026-12-15T01:50:52Z",
+  "tickets": {
+    "01": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": true,
+      "level": 2,
+      "questions": 0,
+      "reviews": 0
+    },
+    "02": {
+      "builds": 0,
+      "catches": {},
+      "deferred_review": true,
+      "level": 2,
+      "questions": 0,
+      "reviews": 0
+    },
+    "03": {
+      "builds": 2,
+      "catches": {
+        "GUARD-FAIL": 1
+      },
+      "deferred_review": false,
+      "level": 3,
+      "questions": 0,
+      "reviews": 1
+    },
+    "04": {
+      "builds": 4,
+      "catches": {
+        "ACCEPT-GATE-FAIL": 1
+      },
+      "deferred_review": true,
+      "level": 2,
+      "questions": 1,
+      "reviews": 0
+    },
+    "05": {
+      "builds": 2,
+      "catches": {
+        "GUARD-FAIL": 1
+      },
+      "deferred_review": false,
+      "level": 3,
+      "questions": 0,
+      "reviews": 1
+    },
+    "06": {
+      "builds": 4,
+      "catches": {
+        "ACCEPT-GATE-FAIL": 1,
+        "VERDICT-FAIL": 1
+      },
+      "deferred_review": false,
+      "level": 3,
+      "questions": 1,
+      "reviews": 2
+    },
+    "07": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": true,
+      "level": 1,
+      "questions": 0,
+      "reviews": 0
+    },
+    "08": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": true,
+      "level": 1,
+      "questions": 0,
+      "reviews": 0
+    },
+    "09": {
+      "builds": 2,
+      "catches": {},
+      "deferred_review": true,
+      "level": 2,
+      "questions": 1,
+      "reviews": 0
+    }
+  },
+  "timing": {
+    "by_level": {
+      "1": 2,
+      "2": 13,
+      "3": 19
+    },
+    "by_phase": {
+      "ask": 3,
+      "build": 23,
+      "checks": 3,
+      "review": 8,
+      "test": 9,
+      "waiting": 14
+    },
+    "by_ticket": {
+      "01": {
+        "build": 3,
+        "checks": 0
+      },
+      "03": {
+        "build": 4,
+        "checks": 0,
+        "review": 1
+      },
+      "04": {
+        "ask": 1,
+        "build": 4,
+        "checks": 1
+      },
+      "05": {
+        "build": 2,
+        "checks": 0,
+        "review": 1
+      },
+      "06": {
+        "ask": 1,
+        "build": 7,
+        "checks": 1,
+        "review": 2
+      },
+      "07": {
+        "build": 1,
+        "checks": 0
+      },
+      "08": {
+        "build": 0,
+        "checks": 0
+      },
+      "09": {
+        "ask": 1,
+        "build": 2,
+        "checks": 0
+      }
+    },
+    "finding_to_fix": {
+      "each": [
+        {
+          "check": "GUARD-FAIL",
+          "ticket": "03",
+          "to_fix": 1.6,
+          "to_review": 0.8
+        },
+        {
+          "check": "ACCEPT-GATE-FAIL",
+          "ticket": "04",
+          "to_fix": 3.8,
+          "to_review": 3.8
+        },
+        {
+          "check": "GUARD-FAIL",
+          "ticket": "05",
+          "to_fix": 1.3,
+          "to_review": 0.7
+        },
+        {
+          "check": "ACCEPT-GATE-FAIL",
+          "ticket": "06",
+          "to_fix": 6.2,
+          "to_review": 2.4
+        },
+        {
+          "check": "VERDICT-FAIL",
+          "ticket": "06",
+          "to_fix": 2.9,
+          "to_review": 2.3
+        },
+        {
+          "check": "ACCEPT-FAIL",
+          "ticket": "accept",
+          "to_fix": null,
+          "to_review": null
+        }
+      ],
+      "findings": 6,
+      "longest_to_fix_minutes": 6.2,
+      "median_to_fix_minutes": 2.9,
+      "median_to_review_minutes": 2.3,
+      "open": 1
+    },
+    "full_test_runs": {
+      "03": 1,
+      "05": 1,
+      "06": 3,
+      "accept": 3,
+      "all": 5
+    },
+    "gate_minutes": {
+      "Lint": 0.0,
+      "Quick": 0.3,
+      "Test": 1.1,
+      "Typecheck": 0.0
+    },
+    "gate_runs": {
+      "longest_seconds": 5,
+      "median_seconds": 1,
+      "runs": 38,
+      "total_seconds": 79
+    },
+    "slowest": {
+      "minutes": 11,
+      "most_in": "build",
+      "ticket": "06"
+    },
+    "testfirst_runs": {
+      "longest_seconds": 1,
+      "median_seconds": 1,
+      "runs": 9,
+      "total_seconds": 6
+    },
+    "wall_minutes": 61
+  },
+  "tokens": null,
+  "totals": {
+    "builds": 17,
+    "catches": 6,
+    "catches_by_check": {
+      "ACCEPT-FAIL": 1,
+      "ACCEPT-GATE-FAIL": 2,
+      "GUARD-FAIL": 2,
+      "VERDICT-FAIL": 1
+    },
+    "deferred_checks": 0,
+    "fast": true,
+    "floor_relaxed": [],
+    "followups": 16,
+    "full_runs_skipped": 2,
+    "gate_off": false,
+    "lanes": false,
+    "quick_checks": 24,
+    "rebuilds_by_lane": {},
+    "reviews": 7,
+    "reworked": [
+      "03",
+      "04",
+      "05",
+      "06",
+      "09"
+    ],
+    "settled_at_plan": [],
+    "stories": 2,
+    "tickets": 9
+  },
+  "verdict": {
+    "catches": {
+      "03 GUARD-FAIL 1": "real",
+      "04 ACCEPT-GATE-FAIL 1": "false",
+      "05 GUARD-FAIL 1": "real",
+      "06 ACCEPT-GATE-FAIL 1": "false",
+      "06 VERDICT-FAIL 1": "real",
+      "accept ACCEPT-FAIL 1": "false"
+    },
+    "false_alarms": 3,
+    "hand_fixes": "2",
+    "minutes_of_your_time": "0",
+    "note": "Run in auto mode; the orchestrator answered for the user. Hand fixes after DONE: GitHub annotation titles escape commas as %2C again (the builder had kept a literal comma to match the spec example, which GitHub would split on), and a trailing -- after base...HEAD in git diff. Three acceptance tests were ruled wrong by the po (test asked for more than spec.md).",
+    "plan": "right",
+    "real_catches": 3,
+    "would_use_again": "yes"
+  },
+  "wakes": {
+    "by_reason": {
+      "done": 1,
+      "handoff": 2,
+      "spawn": 44,
+      "stop": 2
+    },
+    "total": 49
+  },
+  "window": [
+    "2026-12-15T00:48:04Z",
+    "2026-12-15T01:49:26Z"
+  ],
+  "you": {
+    "guided_stops": [],
+    "handoffs": 2,
+    "questions_to_user": 0,
+    "resets": 0,
+    "stops": [
+      {
+        "reason": "the po changed tracked files, which a consultant must never do. a commit landed after it was handed out (`git log --oneline b559ee93fa7a..HEAD`), so the conductor cannot undo it. if the session made t",
+        "ticket": "04"
+      }
+    ],
+    "takeovers": 0
+  }
+}

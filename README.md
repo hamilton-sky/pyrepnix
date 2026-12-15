@@ -40,6 +40,7 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix audit [--details] [--format text\|json\|markdown]` | See what the repository checks, what is missing, and why it matters. | No |
 | `pyrepnix check` | Run all active health checks and get a short result. | No |
 | `pyrepnix check <category>` | Run one category, such as `dead-code` or `security`. | No |
+| `pyrepnix check [category] --changed [BASE]` | Check only what changed in git (and since `BASE`). See [Monorepos and workspaces](#monorepos-and-workspaces). | No |
 | `pyrepnix check --details` | Show findings, locations, remediation, and baseline state. | No |
 | `pyrepnix check --format json\|sarif\|github\|markdown` | Machine-readable output, SARIF 2.1.0 for code scanning, GitHub annotations, or AI-ready Markdown. | No |
 | `pyrepnix check --only-new --output <file>` | Show only findings that are not in the baseline, written to a file. | Optional file |
@@ -123,6 +124,36 @@ command = ["python", "manage.py", "makemigrations", "--check", "--dry-run"]
 severity = "error"
 ```
 
+## Monorepos and workspaces
+
+pyrepnix finds the packages of a repository, runs pytest once in each, and names the package on every result and finding. A single-package repository behaves as before, except that `pyrepnix audit` lists one scope, `.`.
+
+**Scopes.** The root `.` is always a scope. Members come from `[tool.uv.workspace]`: the folders matched by `members`, minus those matched by `exclude`, that hold a `pyproject.toml` (globs are resolved from the repository root). Without a uv workspace, every folder up to depth 3 with its own `pyproject.toml` is a member. Hidden folders (such as `.venv` and `.github`) and the folders pyrepnix never walks (`.git`, `build`, and the like) are skipped. `pyrepnix audit` lists them (`Scopes:` line in text, `scopes` array in JSON).
+
+**Per-scope pytest.** In a repository with members, pytest runs once per scope that has tests, with that scope as the working directory. The root run passes `--ignore=<member>` for every member inside it, so no test runs twice. Each `pytest` result carries a `scope` field, and findings of any provider carry the scope whose folder holds their file. Text output shows `[packages/a]` after the location, SARIF has `properties.scope`, GitHub annotation titles include the scope, and Markdown tables gain a Scope column. File paths stay relative to the repository root. A baseline written before the repository had members sees member findings as new once: run `pyrepnix check --write-baseline` to refresh it.
+
+**Per-scope configuration.** Override category modes for one scope. The path must be a detected scope, or the configuration fails with a suggestion.
+
+```toml
+[tool.pyrepnix.scopes."packages/a"]
+categories = { tests = "off", lint = "required" }   # off | optional | required
+```
+
+In `pyrepnix.toml`, write `[scopes."packages/a"]`. `off` drops that category's findings for files in the scope (pytest does not run there). A category that is `off` repo-wide but `optional` or `required` in a scope runs and keeps only that scope's findings. A scope-level `required` with no active provider in that scope exits `2` and lists `<category>@<scope>` (for example `tests@packages/a`) under `summary.missingRequired`.
+
+### Check only what changed
+
+`pyrepnix check --changed` takes the changed files from git: unstaged, staged and untracked files (not ignored ones). With `pyrepnix check --changed origin/main`, it adds the files changed in `origin/main...HEAD`. Deleted files and files pyrepnix does not walk are left out.
+
+- Ruff, Ruff formatter, Black and isort get the changed `.py` and `.pyi` files instead of `.`. Ruff and Ruff formatter also get `--force-exclude` and isort `--filter-files`, so your configured excludes still apply. Bandit gets the changed `.py` source files (not test files). codespell gets every changed file.
+- A provider with no matching changed file is `skipped`, with a message saying so.
+- pytest runs in `.` and in every scope that holds a changed file.
+- If a root config file changed (`pyproject.toml`, `uv.lock`, `poetry.lock`, `pdm.lock`, `setup.cfg`, `tox.ini`, `ruff.toml`, `.ruff.toml`, `mypy.ini`, `pyrepnix.toml`, `.pre-commit-config.yaml`), every scope is affected and the file-level providers above run on the whole tree, as without `--changed`.
+- Whole-program providers (mypy, pip-audit, deptry, vulture, coverage and all others) run as without `--changed`. Baselines are read as usual.
+- It exits `2`, running nothing, outside a git work tree, when git cannot start, when `BASE` starts with `-` or is not a commit, and when combined with `--write-baseline` or `--prune-baseline` (a partial run must not rewrite reviewed entries).
+
+Put the category before the flag: write `pyrepnix check lint --changed`, not `pyrepnix check --changed lint`, which reads `lint` as `BASE`.
+
 ## Baselines for gradual adoption
 
 Review `pyrepnix check --details`, then run `pyrepnix check --write-baseline`. Findings are then classified as new, existing, or resolved, and only new findings fail. Check errors and missing required categories are never hidden by a baseline. Fingerprints ignore message wording, so a reworded finding at the same place still matches.
@@ -149,10 +180,6 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pyrepnix check      # pyrepnix checks itself
 ```
-
-## Roadmap
-
-- Monorepo and workspace scopes (uv workspaces), and `--changed` to check only what changed.
 
 ## Credits
 
