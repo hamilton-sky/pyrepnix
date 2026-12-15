@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-15)
 
 Gaps found by running 0.2.0's `setup --yes` and then `check` on a real repository:
 
