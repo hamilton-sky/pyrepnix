@@ -96,8 +96,8 @@ def test_non_git_folder_raises(tmp_path: Path) -> None:
 def test_option_like_base_runs_no_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str) -> None:
     calls: list[list[str]] = []
 
-    def record(*args: object, **kwargs: object) -> None:
-        calls.append(list(args))  # type: ignore[arg-type]
+    def record(args: list[str], *rest: object, **kwargs: object) -> None:
+        calls.append(args)
 
     monkeypatch.setattr(changes, "run_command", record)
     with pytest.raises(ChangedFilesError, match="not an option"):
