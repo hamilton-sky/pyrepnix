@@ -10,6 +10,7 @@ from pyrepnix.check import HealthRun
 from pyrepnix.core.categories import category_label
 from pyrepnix.core.models import Finding, HealthResult
 from pyrepnix.reporting.terminal import Painter
+from pyrepnix.setup import SetupPlan
 
 COVERAGE_MARK = {
     "covered": ("✔", "green"),
@@ -149,6 +150,31 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
     lines.append(paint(f"Result: {run.status} — {summary}", "bold", color))
     if not details and run.findings:
         lines.append(paint("Run `pyrepnix check --details` for locations and remediation.", "dim"))
+    return "\n".join(lines)
+
+
+def render_setup_plan(plan: SetupPlan, paint: Painter) -> str:
+    lines = [paint("pyrepnix setup plan", "bold") + paint(f"  {plan.root}", "dim")]
+    lines.append(f"Environment: {plan.env_manager}")
+    if plan.packages:
+        lines.append(f"Packages: {', '.join(plan.packages)}")
+        if plan.install_argv:
+            lines.append(f"Install: {' '.join(plan.install_argv)}")
+        elif plan.install_manual:
+            lines.append(f"Install (manual): {plan.install_manual}")
+    if plan.sections:
+        lines.append("Sections to add to pyproject.toml:")
+        lines.extend(f"  [{s.table}]  ({s.provider})" for s in plan.sections)
+    if plan.manual:
+        lines.append("Manual steps:")
+        lines.extend(f"  - {item}" for item in plan.manual)
+    if plan.conflicts:
+        lines.append(paint("Conflicts:", "red"))
+        for conflict in plan.conflicts:
+            names = " / ".join(conflict["providers"])
+            lines.append(paint(f"  - {names + ': ' if names else ''}{conflict['reason']}", "red"))
+    if plan.nothing_to_add:
+        lines.append(paint("Nothing left to add.", "green"))
     return "\n".join(lines)
 
 

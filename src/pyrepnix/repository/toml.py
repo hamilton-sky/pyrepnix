@@ -16,3 +16,8 @@ def load_toml(path: Path) -> dict[str, Any]:
     with path.open("rb") as handle:
         data: dict[str, Any] = tomllib.load(handle)
     return data
+
+
+def loads_toml(text: str) -> dict[str, Any]:
+    data: dict[str, Any] = tomllib.loads(text)
+    return data

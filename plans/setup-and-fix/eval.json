@@ -1,0 +1,280 @@
+{
+  "active_minutes": 35,
+  "brainstorm": null,
+  "codeintel": null,
+  "driver": "person",
+  "feature": "setup-and-fix",
+  "feature_flow": "0.55.0",
+  "generated": "2026-12-15T00:27:07Z",
+  "tickets": {
+    "01": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": false,
+      "level": 3,
+      "questions": 0,
+      "reviews": 1
+    },
+    "02": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": true,
+      "level": 2,
+      "questions": 0,
+      "reviews": 0
+    },
+    "03": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": false,
+      "level": 3,
+      "questions": 0,
+      "reviews": 1
+    },
+    "04": {
+      "builds": 2,
+      "catches": {
+        "TESTFIRST-FAIL": 1
+      },
+      "deferred_review": false,
+      "level": 3,
+      "questions": 0,
+      "reviews": 2
+    },
+    "05": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": true,
+      "level": 1,
+      "questions": 0,
+      "reviews": 0
+    },
+    "06": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": true,
+      "level": 1,
+      "questions": 0,
+      "reviews": 0
+    },
+    "07": {
+      "builds": 1,
+      "catches": {},
+      "deferred_review": true,
+      "level": 2,
+      "questions": 0,
+      "reviews": 0
+    }
+  },
+  "timing": {
+    "by_level": {
+      "1": 1,
+      "2": 4,
+      "3": 17
+    },
+    "by_phase": {
+      "build": 15,
+      "checks": 1,
+      "review": 10,
+      "test": 7,
+      "waiting": 22
+    },
+    "by_ticket": {
+      "01": {
+        "build": 3,
+        "checks": 0,
+        "review": 1
+      },
+      "02": {
+        "build": 3,
+        "checks": 0
+      },
+      "03": {
+        "build": 3,
+        "checks": 0,
+        "review": 1
+      },
+      "04": {
+        "build": 4,
+        "checks": 0,
+        "review": 3
+      },
+      "05": {
+        "build": 0,
+        "checks": 0
+      },
+      "06": {
+        "build": 0,
+        "checks": 0
+      },
+      "07": {
+        "build": 1,
+        "checks": 0
+      }
+    },
+    "finding_to_fix": {
+      "each": [
+        {
+          "check": "VERDICT-FAIL",
+          "ticket": "all",
+          "to_fix": 7.3,
+          "to_review": 6.0
+        },
+        {
+          "check": "TESTFIRST-FAIL",
+          "ticket": "04",
+          "to_fix": 3.2,
+          "to_review": 1.9
+        },
+        {
+          "check": "ACCEPT-FAIL",
+          "ticket": "accept",
+          "to_fix": null,
+          "to_review": null
+        }
+      ],
+      "findings": 3,
+      "longest_to_fix_minutes": 7.3,
+      "median_to_fix_minutes": 7.3,
+      "median_to_review_minutes": 6.0,
+      "open": 1
+    },
+    "full_test_runs": {
+      "01": 1,
+      "03": 1,
+      "04": 2,
+      "accept": 1,
+      "all": 4
+    },
+    "gate_minutes": {
+      "Lint": 0.0,
+      "Quick": 0.2,
+      "Test": 0.5,
+      "Typecheck": 0.0
+    },
+    "gate_runs": {
+      "longest_seconds": 3,
+      "median_seconds": 1,
+      "runs": 28,
+      "total_seconds": 39
+    },
+    "slowest": {
+      "minutes": 8,
+      "most_in": "build",
+      "ticket": "04"
+    },
+    "testfirst_runs": {
+      "longest_seconds": 1,
+      "median_seconds": 0,
+      "runs": 6,
+      "total_seconds": 3
+    },
+    "wall_minutes": 56
+  },
+  "tokens": {
+    "by_model": {
+      "<synthetic>": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      }
+    },
+    "by_ticket": {
+      "accept": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      }
+    },
+    "by_ticket_note": "approximate: split by the time between log lines",
+    "files": 2,
+    "source": "claude-code transcripts",
+    "total": {
+      "cache_read": 0,
+      "cache_write": 0,
+      "input": 0,
+      "output": 0
+    }
+  },
+  "totals": {
+    "builds": 8,
+    "catches": 3,
+    "catches_by_check": {
+      "ACCEPT-FAIL": 1,
+      "TESTFIRST-FAIL": 1,
+      "VERDICT-FAIL": 1
+    },
+    "deferred_checks": 0,
+    "fast": true,
+    "floor_relaxed": [],
+    "followups": 11,
+    "full_runs_skipped": 0,
+    "gate_off": false,
+    "lanes": false,
+    "quick_checks": 17,
+    "rebuilds_by_lane": {},
+    "reviews": 7,
+    "reworked": [
+      "04"
+    ],
+    "settled_at_plan": [],
+    "stories": 1,
+    "tickets": 7
+  },
+  "verdict": {
+    "catches": {
+      "04 TESTFIRST-FAIL 1": "false",
+      "accept ACCEPT-FAIL 1": "real",
+      "all VERDICT-FAIL 1": "real"
+    },
+    "false_alarms": 1,
+    "hand_fixes": "0",
+    "minutes_of_your_time": "10",
+    "note": "Ran with the subagent launcher in a cloud container. The 04 test-first stop came only from the handoff moving the ticket start.",
+    "plan": "right",
+    "real_catches": 2,
+    "would_use_again": "yes"
+  },
+  "wakes": {
+    "by_reason": {
+      "done": 1,
+      "handoff": 2,
+      "spawn": 29,
+      "stop": 3
+    },
+    "total": 35
+  },
+  "window": [
+    "2026-12-14T23:03:34Z",
+    "2026-12-14T23:59:06Z"
+  ],
+  "you": {
+    "guided_stops": [
+      "plan"
+    ],
+    "handoffs": 2,
+    "questions_to_user": 0,
+    "resets": 1,
+    "stops": [
+      {
+        "reason": "the tester of setup-and-fix did not finish after 2 attempt(s): the last tester committed nothing under plans/setup-and-fix/acceptance/",
+        "ticket": "accept"
+      },
+      {
+        "reason": "the tester of setup-and-fix did not finish after 2 attempt(s): the last tester committed nothing under plans/setup-and-fix/acceptance/",
+        "ticket": "accept"
+      },
+      {
+        "reason": "04-setup-apply-plan's failing test commit 2b7b38b220 is before where this build started (87617964f7), so the test-first check cannot see it. a reset or an upgrade moves the start like this. run `featu",
+        "ticket": "04"
+      },
+      {
+        "reason": "setup-and-fix is owned by session 111e8628. if that session is closed or dead, run start with FLOW_TAKEOVER=1",
+        "ticket": "04"
+      }
+    ],
+    "takeovers": 0
+  }
+}
