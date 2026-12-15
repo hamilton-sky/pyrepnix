@@ -1,7 +1,7 @@
 # Make the acceptance tests pass, round 1
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: —
 Test first: no
 Level: 2
@@ -46,6 +46,18 @@ If you are sure a test asks for something spec.md does not say, do not work arou
     1 failed, 79 passed in 8.58s
 
 ## Answer
+
+**Built**: no code changed. The only failing acceptance test, `test_outer_scope_pytest_run_ignores_the_inner_member`, was ruled wrong by the product owner (see Consulted), so it is left failing for the tester.
+
+**Proof**:
+- `python -m pytest plans/scopes-and-changed/acceptance -q`: three fresh runs gave `1 failed, 79 passed`, the one failure being the po-ruled test. (One earlier run also failed `test_root_config_change_affects_every_scope_and_runs_everything[ruff.toml]`; it passed alone and in the next three runs, so it looks flaky.)
+- `pyrepnix check`: `Result: healthy - 0 findings`, exit 0.
+
+**Decisions**: followed the po ruling, left the code and the test alone.
+
+**Shortcuts taken**: none.
+
+**For later tickets**: the tester must relax `test_outer_scope_pytest_run_ignores_the_inner_member` (drop the `.` expectation and the root `--ignore` assertion, or add a root test file to `_nested`). The ruff.toml root-config test failed once in a full run (not reproducible in 4 later runs); the tester or reviewer may want to check it for ordering or timing flakiness.
 
 ## Ask: po
 

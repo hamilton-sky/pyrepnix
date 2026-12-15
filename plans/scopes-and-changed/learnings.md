@@ -11,3 +11,4 @@ ticket number. Never edit or delete another line. Keep it short; a human prunes 
 - (05) Git tests build repos with `subprocess.run` argv lists and must not use the `repo` fixture (it sets PATH=/nonexistent); `changed_files` includes deleted paths, ticket 06 must filter.
 - (06) Fake tools run in threads, so compare argv lists sorted in tests; a fixture needs CHANGELOG.md or Release metadata gives a finding and exit 1; acceptance Story 4 bandit check reads `command[-1]` as the file.
 (06) Changed paths starting with `-` get a `./` prefix in check.py so tools never read them as options.
+(09) Acceptance test_root_config_change...[ruff.toml] failed once in a full run, then passed 4 times; likely flaky.
