@@ -119,14 +119,17 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
             if result.status == "error":
                 count = "could not run"
             timing = paint(f" {result.duration_ms / 1000:.1f}s", "dim") if result.duration_ms else ""
-            lines.append(f"  {paint(mark, color)} {result.name:<22}{count}{timing}")
-            if result.message and (details or result.status == "error"):
+            name = f"{result.name} [{result.scope}]" if result.scope else result.name
+            lines.append(f"  {paint(mark, color)} {name:<22}{count}{timing}")
+            if result.message and (details or result.status in ("error", "skipped")):
                 for msg_line in result.message.splitlines()[: 20 if details else 4]:
                     lines.append(paint(f"      {msg_line}", "yellow" if result.status != "error" else "red"))
             if details:
                 for finding in findings[:200]:
                     sev_color = {"error": "red", "warning": "yellow", "info": "blue"}[finding.severity]
                     loc = _location(finding)
+                    if finding.scope:
+                        loc += f" [{finding.scope}]"
                     state = paint(" (baseline)", "dim") if finding.baseline_state == "existing" else ""
                     first, *rest = finding.message.splitlines() or [""]
                     lines.append(f"      {paint(finding.severity, sev_color)} {loc + ' ' if loc else ''}{first}{state}")
@@ -137,9 +140,14 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
                 if len(findings) > 200:
                     lines.append(paint(f"      … {len(findings) - 200} more (use --format json)", "dim"))
         lines.append("")
-    for category in run.missing_required:
+    for entry in run.missing_required:
+        category, _, scope = entry.partition("@")
+        where = f" in {scope}" if scope else ""
         lines.append(
-            paint(f"✘ {category_label(category)} is required but has no active provider. Run `pyrepnix audit`.", "red")
+            paint(
+                f"✘ {category_label(category)} is required{where} but has no active provider. Run `pyrepnix audit`.",
+                "red",
+            )
         )
     total = len(run.findings)
     summary = f"{total} finding{'s' if total != 1 else ''}"
@@ -218,6 +226,8 @@ def render_sarif(run: HealthRun) -> str:
                     region["startColumn"] = f.column
                 physical["region"] = region
             item["locations"] = [{"physicalLocation": physical}]
+        if f.scope:
+            item["properties"] = {"scope": f.scope}
         results.append(item)
     sarif = {
         "version": "2.1.0",
@@ -239,6 +249,10 @@ def render_sarif(run: HealthRun) -> str:
     return json.dumps(sarif, indent=2, ensure_ascii=False)
 
 
+def _with_scope(category: str, scope: str | None) -> str:
+    return f"{category}, {scope}" if scope else category
+
+
 def _escape_data(value: str) -> str:
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
@@ -251,13 +265,14 @@ def render_github(run: HealthRun) -> str:
     lines = []
     for result in run.results:
         if result.status == "error":
-            title = _escape_prop(f"{result.name} ({result.category})")
+            title = _escape_prop(f"{result.name} ({_with_scope(result.category, result.scope)})")
             lines.append(
                 f"::error title={title}::{_escape_data(result.message or result.name + ' could not complete.')}"
             )
         for f in result.findings:
             level = "error" if f.severity == "error" else "warning" if f.severity == "warning" else "notice"
-            props = [("file", f.file), ("line", f.line), ("col", f.column), ("title", f"{f.provider} ({f.category})")]
+            title = f"{f.provider} ({_with_scope(f.category, f.scope)})"
+            props = [("file", f.file), ("line", f.line), ("col", f.column), ("title", title)]
             text = ",".join(f"{k}={_escape_prop(str(v))}" for k, v in props if v not in (None, ""))
             lines.append(f"::{level} {text}::{_escape_data(f.message)}")
     return "\n".join(lines)
@@ -270,9 +285,14 @@ def _cell(value: str) -> str:
 def render_markdown(run: HealthRun, only_new: bool = False) -> str:
     """A compact report that is easy to paste into an issue or hand to an AI assistant."""
     lines = [f"# pyrepnix check: {run.status}", ""]
-    lines += ["| Category | Provider | Status | Findings |", "| --- | --- | --- | --- |"]
+    scoped = any(r.scope for r in run.results)
+    if scoped:
+        lines += ["| Category | Provider | Scope | Status | Findings |", "| --- | --- | --- | --- | --- |"]
+    else:
+        lines += ["| Category | Provider | Status | Findings |", "| --- | --- | --- | --- |"]
     for r in run.results:
-        lines.append(f"| {category_label(r.category)} | {r.name} | {r.status} | {len(r.findings)} |")
+        scope_cell = f" {_cell(r.scope or '')} |" if scoped else ""
+        lines.append(f"| {category_label(r.category)} | {r.name} |{scope_cell} {r.status} | {len(r.findings)} |")
     for r in run.results:
         findings = [f for f in r.findings if not only_new or f.baseline_state == "new"]
         if not findings and r.status != "error":
@@ -282,5 +302,6 @@ def render_markdown(run: HealthRun, only_new: bool = False) -> str:
             lines.append(f"Check error: {_cell(r.message or '')}")
         for f in findings[:200]:
             loc = _location(f)
-            lines.append(f"- **{f.severity}** {'`' + loc + '` ' if loc else ''}{_cell(f.message)}")
+            tag = f" ({f.scope})" if f.scope else ""
+            lines.append(f"- **{f.severity}** {'`' + loc + '`' + tag + ' ' if loc else ''}{_cell(f.message)}")
     return "\n".join(lines) + "\n"

@@ -123,7 +123,7 @@ def test_scoped_sarif_github_markdown(repo) -> None:
     assert any("title=pytest (tests%2C pkg/b)" in line for line in github)
     md = render_markdown(run_)
     assert "| Category | Provider | Scope | Status | Findings |" in md
-    assert "| Linting | Ruff | pkg/a | fail | 1 |" in md and "| Types | Mypy |  | pass | 0 |" in md
+    assert "| Linting | Ruff | pkg/a | fail | 1 |" in md and "| Type safety | Mypy |  | pass | 0 |" in md
     assert "`a.py:3` (pkg/a) bad thing" in md
 
 

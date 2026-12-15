@@ -1,7 +1,7 @@
 # Show scopes and skipped providers in every check report format
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 03
 Test first: yes
 Level: 2
@@ -40,3 +40,20 @@ prints passed
 - `src/pyrepnix/reporting/reporters.py` (`_location`, `render_check`, `render_sarif`, `render_github`, `render_markdown`)
 
 ## Answer
+
+**Built**: `src/pyrepnix/reporting/reporters.py` (scope tag in text, SARIF, GitHub, Markdown; scoped missing-required line; skipped messages always shown); `tests/test_outputs.py` (3 new tests; a `HealthRun` built over `detect_repository(repo.root)`).
+
+**Proof**:
+- `python -m pytest tests/test_outputs.py -q` printed `11 passed` (it failed first at the test-only commit: 2 failed).
+- `python -m pytest -q` printed `137 passed`.
+- `ruff check . && ruff format --check .` clean; `mypy` printed `Success: no issues found in 27 source files`; `pyrepnix check` printed `Result: healthy — 0 findings`.
+- Single-package regression: `test_single_package_reports_have_no_scope` passes (no `[`, no `properties`, no `Scope` column; GitHub title stays `pytest (tests)`).
+
+**Decisions**:
+- GitHub title puts the scope inside the parentheses, joined with `, ` (escaped to `%2C` in the property), as the ticket says.
+- Missing entries split on the first `@`; the scope path is printed as is.
+- Markdown empty scope cell renders as `|  |`.
+
+**Shortcuts taken**: none.
+
+**For later tickets**: ticket 06 can set `status="skipped"` with a `message` on a scoped result and text output shows it without `--details`. A skipped result's message prints up to 4 lines. Markdown `## name` sections do not list skipped results (unchanged).

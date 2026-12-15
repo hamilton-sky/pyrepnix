@@ -38,3 +38,4 @@ pyrepnix knows about workspace scopes. `detect_repository` finds the root scope 
 - 01 — `scopes.py` holds `Scope`, `detect_scopes`, `scope_of`; `ctx.scopes` filled by `detect_repository`; audit JSON `scopes` and text `Scopes:` line added.
 - 02 — `scopes` table parsed into `Config.scope_modes`; `Config.mode(cat, scope)`; `load_config(..., scopes)` rejects unknown scope paths with a suggestion; cli passes `ctx.scopes` paths.
 - 03 — pytest runs per scope with tests in a workspace (ids `pytest@<path>`, provider stays `pytest`); results carry `scope`; findings attributed via `Finding.with_scope`; scope-level `off` drops findings; scoped required gives `<cat>@<path>` in missing.
+- 04 — reporters show scope in text (name and finding tag), SARIF properties, GitHub title, Markdown Scope column and scoped missing-required line, all only when a scope is set; skipped messages always print.
