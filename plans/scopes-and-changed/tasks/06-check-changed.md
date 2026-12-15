@@ -106,3 +106,22 @@ The acceptance test `test_fresh_repository_without_a_commit` (plans/scopes-and-c
 What I checked: ran the Story 4 acceptance file (35 passed, 1 failed, only this test); the implementation follows spec line 52 and the brief's Decided line. All other Story 4 tests pass.
 
 Options: (a) the tester changes the test to stage a non-config file (for example only `src/solo/core.py`) so the three-file expectation holds; (b) the po changes the spec so a config change in a fresh repository narrows the run (contradicts the brief's Decided line). Recommend (a).
+
+## Consulted (po)
+
+**Question:**
+
+The acceptance test `test_fresh_repository_without_a_commit` (plans/scopes-and-changed/acceptance/test_story_4_check_only_what_changed.py, line ~362) stages `pyproject.toml` and `src/solo/core.py` and expects ruff to get exactly `src/solo/__init__.py`, `src/solo/core.py` and `tests/test_solo.py`. spec.md Story 4 (line 52) and the Decisions entry "Root config change and file-level providers" say that when a root config file such as `pyproject.toml` changed, the file-level providers run on `.` exactly as without `--changed`. A staged `pyproject.toml` is a changed root config file, so ruff correctly gets `.` and the test cannot pass without breaking the spec.
+
+What I checked: ran the Story 4 acceptance file (35 passed, 1 failed, only this test); the implementation follows spec line 52 and the brief's Decided line. All other Story 4 tests pass.
+
+Options: (a) the tester changes the test to stage a non-config file (for example only `src/solo/core.py`) so the three-file expectation holds; (b) the po changes the spec so a config change in a fresh repository narrows the run (contradicts the brief's Decided line). Recommend (a).
+
+**Answer:**
+
+The test is wrong. In this scenario a root config file is changed, so ruff must get `.`. Keep the code as built and do not change spec.md. Option (a) as proposed (stage only `src/solo/core.py`) is not enough. In a fresh repository with no commit, every file not staged is untracked, and spec.md counts untracked files as changed. An untracked `pyproject.toml` is therefore still a changed root config file. The tester should rewrite the test in one of two ways:
+- Keep the fixture and assert that ruff gets `.` (no file arguments) because `pyproject.toml` is changed. This still checks that staged and untracked files are seen in a fresh repository.
+- Or, to keep the three-file expectation, make sure no root config file is changed. For example, `.gitignore` the config file in that fixture, if the `single` fixture can run without it being read by git. Otherwise use the first way.
+Keep the `HEAD` exit-2 half of the test as it is.
+
+The product owner ruled the test wrong: leave it failing and finish the rest. The tester changes it once this ticket is resolved.
