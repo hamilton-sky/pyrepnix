@@ -18,7 +18,7 @@ Parser = Callable[[str, str], list[Finding]]
 
 
 def _exec(inp: RunInput, extra: list[str]) -> CommandResult:
-    return run_command([*inp.command, *extra], inp.ctx.root, inp.timeout)
+    return run_command([*inp.command, *extra], inp.cwd, inp.timeout)
 
 
 def _failed_to_run(result: CommandResult, name: str) -> str | None:
@@ -105,7 +105,15 @@ RUFF_FORMAT_PATTERNS = (
 
 
 def _pytest(inp: RunInput) -> Outcome:
-    result = _exec(inp, ["-q", "-rfE", "--no-header", "-p", "no:cacheprovider", "--color=no"])
+    ignores = []
+    if inp.scope is not None:
+        base = "" if inp.scope == "." else inp.scope + "/"
+        ignores = [
+            f"--ignore={s.path[len(base) :]}"
+            for s in inp.ctx.scopes
+            if s.path != inp.scope and s.path.startswith(base) and s.path != "."
+        ]
+    result = _exec(inp, ["-q", "-rfE", "--no-header", "-p", "no:cacheprovider", "--color=no", *ignores])
     error = _failed_to_run(result, "pytest")
     if error:
         return Outcome(error=error, commands=[result])
@@ -114,11 +122,13 @@ def _pytest(inp: RunInput) -> Outcome:
     if result.exit_code == 5:
         return Outcome(warning="pytest collected no tests.", commands=[result])
     if result.exit_code == 1:
-        findings = n.pytest(result.stdout, str(inp.ctx.root)) or n.generic_failure(
+        findings = n.pytest(result.stdout, str(inp.cwd)) or n.generic_failure(
             "pytest", "tests", result.output, "pytest reported failing tests."
         )
         for finding in findings:
             finding.category = "tests"
+            if inp.scope not in (None, ".") and finding.file and inp.ctx.has_file(f"{inp.scope}/{finding.file}"):
+                finding.file = f"{inp.scope}/{finding.file}"
         return Outcome(findings=findings, commands=[result])
     return Outcome(error=f"pytest exited with code {result.exit_code}.\n{result.output[-2000:]}", commands=[result])
 

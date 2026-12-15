@@ -1,7 +1,7 @@
 # Run pytest per scope and attribute results and findings to scopes
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 01, 02
 Test first: yes
 Level: 3
@@ -48,3 +48,16 @@ prints passed
 - `tests/test_fix.py` has an argv-logging fake tool pattern to copy (do not change `tests/conftest.py`)
 
 ## Answer
+
+**Built**: `src/pyrepnix/core/models.py` (`HealthResult.scope`, emitted by `to_dict` only when set; `Finding.with_scope` clears and recomputes fingerprint and id), `providers/base.py` (`RunInput.scope`, `cwd`), `providers/catalog.py` (`_exec` uses `inp.cwd`; `_pytest` adds `--ignore=<rel>` for nested scopes, parses in `inp.cwd`, prefixes finding files with the scope when the file exists), `check.py` (`Task.scope`; per-scope pytest tasks `pytest@<path>` in a workspace; provider planned when not off in at least one scope; attribution and off-filter in `_execute`; scoped `required` entries `<cat>@<path>` in `missing`; temp dir name sanitised), `tests/test_check_scopes.py` (new, 8 tests). The failing-test commit had one over-long line; the build commit reformats it (test content unchanged).
+
+**Proof**:
+- `python -m pytest tests/test_check_scopes.py -q` printed `8 passed`.
+- `python -m pytest tests/test_cli.py tests/test_outputs.py -q` (with test_fix.py) printed `30 passed`; `test_single_package_has_no_scope_key` proves no `scope` in single-package JSON.
+- `python -m pytest -q` printed `134 passed`. Also `ruff check .`, `ruff format --check .`, `mypy` clean, and `pyrepnix check` printed `healthy — 0 findings`.
+
+**Decisions**: Root scope pytest task id is `pytest@.`; `HealthResult.provider` stays `pytest`. Attribution and the `off` filter run only in a workspace (`len(ctx.scopes) > 1`), so single-package output is unchanged. A finding with no file and no per-scope task gets no scope. A finding attributed to `.` fingerprints the same as an unscoped one (`scope or "."`). Scoped `required` is judged against repo-wide covered categories (any active provider or custom check), plus the per-scope pytest task for `tests` in a workspace. Custom checks still use the repo-wide mode.
+
+**Shortcuts taken**: none known. Limits: `pyrepnix fix` still gates fixers on repo-wide mode only; a workspace with no scope having tests plans no pytest task (formerly one run that warned).
+
+**For later tickets**: ticket 04 renders `scope` and `<category>@<scope>` missing entries; JSON already carries them. Ticket 06 builds on `RunInput.scope`/`cwd` and `Task.scope`; per-scope task ids contain `/` and `@`.

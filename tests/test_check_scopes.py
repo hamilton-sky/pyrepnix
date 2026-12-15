@@ -126,7 +126,8 @@ def test_required_tests_on_scope_without_tests_exits_2(repo, capsys) -> None:
 def test_repo_wide_off_with_scope_optional_keeps_only_that_scope(repo, capsys) -> None:
     workspace(
         repo,
-        '\n[tool.pyrepnix.categories]\nlint = "off"\n[tool.pyrepnix.scopes."packages/b".categories]\nlint = "optional"\n',
+        '\n[tool.pyrepnix.categories]\nlint = "off"\n'
+        '[tool.pyrepnix.scopes."packages/b".categories]\nlint = "optional"\n',
     )
     _, data = check(repo, capsys)
     assert calls(repo, "ruff")

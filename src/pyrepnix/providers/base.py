@@ -33,6 +33,11 @@ class RunInput:
     """The resolved base command for the provider's binary (may be prefixed with `uv run` etc.)."""
     timeout: float
     tmp: Path
+    scope: str | None = None
+
+    @property
+    def cwd(self) -> Path:
+        return self.ctx.root if self.scope in (None, ".") else self.ctx.root / self.scope
 
 
 @dataclass

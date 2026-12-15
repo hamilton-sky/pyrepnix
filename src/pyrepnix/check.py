@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +20,7 @@ from pyrepnix.providers.base import Outcome, Provider, RunInput, detect, install
 from pyrepnix.providers.catalog import PROVIDERS
 from pyrepnix.providers.normalizers import generic_failure
 from pyrepnix.repository.detect import RepositoryContext
+from pyrepnix.repository.scopes import scope_of
 from pyrepnix.runners.command import run_command
 
 
@@ -76,6 +78,7 @@ class Task:
     command: list[str] | None = None
     custom: CustomCheck | None = None
     unavailable: str | None = None
+    scope: str | None = None
 
 
 def plan_tasks(
@@ -88,6 +91,8 @@ def plan_tasks(
     wanted: frozenset[str] | None = None if only is None else frozenset([only] if isinstance(only, str) else only)
     tasks: list[Task] = []
     covered: set[str] = set()
+    workspace = len(ctx.scopes) > 1
+    paths: list[str | None] = [s.path for s in ctx.scopes] or [None]
     for provider in PROVIDERS:
         detection = detect(provider, ctx, config)
         if not detection.active:
@@ -95,7 +100,7 @@ def plan_tasks(
         covered.update(provider.categories)
         if provider.run is None:
             continue  # audit-only: runs as part of another provider (e.g. Hypothesis inside pytest)
-        if config.mode(provider.category) == "off":
+        if all(config.mode(provider.category, path) == "off" for path in paths):
             continue
         if wanted is not None and wanted.isdisjoint(provider.categories):
             continue
@@ -107,6 +112,21 @@ def plan_tasks(
                 f"{provider.name} is declared but its `{provider.binary}` command was not found. "
                 f"Install the project's dev dependencies, or run: {install_hint(ctx, str(package))}"
             )
+        if workspace and provider.id == "pytest":
+            for scope in ctx.scopes:
+                if scope.has_tests and config.mode(provider.category, scope.path) != "off":
+                    tasks.append(
+                        Task(
+                            f"{provider.id}@{scope.path}",
+                            provider.name,
+                            provider.category,
+                            provider,
+                            command,
+                            unavailable=unavailable,
+                            scope=scope.path,
+                        )
+                    )
+            continue
         tasks.append(Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable))
     for custom in config.custom_checks:
         if config.mode(custom.category) == "off" or (wanted is not None and custom.category not in wanted):
@@ -116,6 +136,15 @@ def plan_tasks(
     missing = [
         c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (wanted is None or c in wanted)
     ]
+    scoped_tests = {t.scope for t in tasks if t.scope is not None}
+    for scope in ctx.scopes:
+        for category in CATEGORY_IDS:
+            if config.scope_modes.get(scope.path, {}).get(category) != "required":
+                continue
+            if wanted is not None and category not in wanted:
+                continue
+            if category not in covered or (category == "tests" and workspace and scope.path not in scoped_tests):
+                missing.append(f"{category}@{scope.path}")
     return tasks, missing
 
 
@@ -135,18 +164,23 @@ def _run_custom(custom: CustomCheck, ctx: RepositoryContext, timeout: float) -> 
     return Outcome(findings=[finding], commands=[result])
 
 
+def _provider_id(task: Task) -> str:
+    return task.provider.id if task.provider is not None else task.id
+
+
 def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> HealthResult:
     timeout = float(config.timeout_seconds)
+    provider = _provider_id(task)
     if task.unavailable:
-        return HealthResult(task.id, task.name, task.category, "error", message=task.unavailable)
-    task_tmp = tmp / task.id
+        return HealthResult(provider, task.name, task.category, "error", message=task.unavailable, scope=task.scope)
+    task_tmp = tmp / re.sub(r"[^\w.-]", "_", task.id)
     task_tmp.mkdir(parents=True, exist_ok=True)
     try:
         if task.custom is not None:
             outcome = _run_custom(task.custom, ctx, timeout)
         else:
             assert task.provider is not None and task.provider.run is not None and task.command is not None
-            outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp))
+            outcome = task.provider.run(RunInput(ctx, config, task.command, timeout, task_tmp, task.scope))
     except Exception as error:  # a broken parser must not take down the whole run
         outcome = Outcome(error=f"{task.name} failed unexpectedly: {error!r}")
     duration = sum(c.duration_ms for c in outcome.commands)
@@ -154,9 +188,16 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> H
     for finding in outcome.findings:
         if finding.type == "check-failed":
             finding.category = task.category
+    if len(ctx.scopes) > 1:
+        kept = []
+        for finding in outcome.findings:
+            finding.with_scope(task.scope if task.scope is not None else scope_of(finding.file, ctx.scopes))
+            if config.mode(finding.category, finding.scope) != "off":
+                kept.append(finding)
+        outcome.findings = kept
     if outcome.error:
         return HealthResult(
-            task.id, task.name, task.category, "error", outcome.findings, duration, outcome.error, command
+            provider, task.name, task.category, "error", outcome.findings, duration, outcome.error, command, task.scope
         )
     status = "pass"
     if outcome.findings:
@@ -167,7 +208,17 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> H
         )
     elif outcome.warning:
         status = "warn"
-    return HealthResult(task.id, task.name, task.category, status, outcome.findings, duration, outcome.warning, command)  # type: ignore[arg-type]
+    return HealthResult(
+        provider,
+        task.name,
+        task.category,
+        status,  # type: ignore[arg-type]
+        outcome.findings,
+        duration,
+        outcome.warning,
+        command,
+        task.scope,
+    )
 
 
 def run_check(
