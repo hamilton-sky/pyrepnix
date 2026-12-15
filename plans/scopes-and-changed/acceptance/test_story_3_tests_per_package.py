@@ -90,12 +90,12 @@ def test_sarif_results_carry_properties_scope(workspace, capsys) -> None:
     assert scopes == {A_FILE: "packages/a", ROOT_FILE: "."}
 
 
-# GitHub annotations carry it in the title (`pytest (tests, packages/a)`)
+# GitHub annotations carry it in the title (`pytest (tests, packages/a)`, the comma escaped as %2C)
 def test_github_annotation_title_carries_scope(workspace, capsys) -> None:
     workspace.tool("pytest", by_cwd={"packages/a": (A_FAIL, 1)})
     code, out, _ = workspace.run(capsys, "check", "--format", "github")
     assert code == 1
-    assert "title=pytest (tests, packages/a)" in out
+    assert "title=pytest (tests%2C packages/a)" in out
     assert "file=packages/a/tests/test_pkg_a.py" in out
 
 

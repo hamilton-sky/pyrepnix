@@ -49,5 +49,5 @@ def changed_files(root: Path, base: str | None = None, timeout: float = 60) -> l
     found |= _collect(root, timeout, "diff", "--cached", "--name-only", "-z", "--relative")
     found |= _collect(root, timeout, "ls-files", "--others", "--exclude-standard", "-z")
     if base is not None:
-        found |= _collect(root, timeout, "diff", "--name-only", "-z", "--relative", f"{base}...HEAD")
+        found |= _collect(root, timeout, "diff", "--name-only", "-z", "--relative", f"{base}...HEAD", "--")
     return sorted(found)
