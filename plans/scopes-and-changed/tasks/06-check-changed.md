@@ -1,7 +1,7 @@
 # Add `check --changed [BASE]`: narrow file-level providers and per-scope pytest
 
 Type: task
-Status: resolved
+Status: open
 Blocked by: 03, 04, 05
 Test first: yes
 Level: 3
@@ -127,3 +127,31 @@ The test is wrong. In this scenario a root config file is changed, so ruff must 
 Keep the `HEAD` exit-2 half of the test as it is.
 
 The product owner ruled the test wrong: leave it failing and finish the rest. The tester changes it once this ticket is resolved.
+
+## Review findings (round 2, pair review)
+
+Reviewed 97fc4df8db03..5e7050f67e18 (END = the ticket's last commit, which is HEAD). I did not read the Answer.
+
+QUALITY
+1. major src/pyrepnix/providers/catalog.py (all `changed_args`, plus `_bandit_changed_args`; paths built in src/pyrepnix/check.py `_changed_paths`): changed paths go onto the tool command line with no `--` and no `./` prefix. `changed_files` takes names from git and `has_file` only checks that the name is in the repo file list. A contributor can add a file whose name starts with `-`, for example `-w` or `--write-changes`, which codespell (suffix `*`) reads as an option, or `--config=x.py`, which ruff, black and isort read as an option. Hostile-caller probe of the changed-path input: `check --changed` on an untrusted branch can then turn a read-only check into a file-writing run, change which config is used, or fail the run. Probed inputs: changed path names (all six providers), BASE, `--changed` with the baseline flags, root-config detection. To fix, in `_changed_paths` or in each `changed_args` prefix any path starting with `-` with `./`, or put `--` before the paths where the tool supports it (ruff, black, isort, bandit and codespell all do). Add a test with an untracked file named `-w.py` or `--version.py`. (no rule: general correctness; the ticket is level 3)
+2. minor src/pyrepnix/check.py `plan_tasks`: `plan_tasks` now runs two separate `changed is not None` checks, and `affected` and `kept` are computed even when `root_run` is true. This works but is harder to read than one `if changed is not None and not root_run:` block that builds both. (no rule)
+
+Checked and fine: BASE option injection is guarded in `changes.py` (ticket 05). `--changed` with the baseline flags is rejected through `parser.error`, so exit 2. `ChangedFilesError` prints `pyrepnix:` and returns 2. A skipped task still counts as covering its categories. `scoped_tests` is now collected before the affected-scope filter, so required-scope logic is unchanged. Without `--changed` every command is identical. The conductor already ran the Quick failure (b12ea18, before the code), the 4 Done when checks, and `pyrepnix check`, and all passed. The acceptance test `test_fresh_repository_without_a_commit` is covered by the product owner ruling, so I did not judge it here.
+
+STATUS: fail
+EVIDENCE: git diff 97fc4df8db03..5e7050f67e18 -- src; grep -n 'startswith("-")' tests/test_check_changed.py src/pyrepnix/check.py src/pyrepnix/providers/catalog.py printed nothing, so no guard exists for dash-leading changed paths. `changes.py` only guards BASE.
+REVIEW: FAIL
+
+SPEC
+- tests/test_check_changed.py proves the listed behaviours: MET. `python -m pytest tests/test_check_changed.py -q` printed `11 passed`. The file covers the single edit giving ruff, ruff-format, codespell and bandit only the changed file (with `--force-exclude` on ruff); README alone making ruff `skipped`, with the message in JSON and text; bandit getting no test file; a deleted file passed to nothing; unchanged commands without `--changed`; exit 2 for `--changed` with `--write-baseline` and `--prune-baseline`; exit 2 for `-x`, `=nope` and a non-git folder; a changed root `ruff.toml` in a workspace running pytest in every scope and ruff on `.`.
+- Bar test `test_bar_workspace_changed_one_member`: MET. `-k bar` printed `1 passed, 10 deselected`.
+- `python -m pyrepnix check --help` lists `--changed`: MET.
+- All existing tests still pass: MET (conductor). `python -m pytest -q` printed `158 passed`.
+- The acceptance file's one failure, `test_fresh_repository_without_a_commit`, is covered by the product owner ruling (test wrong).
+- scope: OK. Range 97fc4df..5e7050f; changed files check.py, cli.py, providers/base.py, providers/catalog.py, tests/test_check_changed.py, plus plan notes and the ticket.
+- test first: OK. b12ea18 adds the failing test before the code.
+- Spec details checked in the diff: ROOT_CONFIG_FILES has eleven names; file_types set as specified; changed_args argv matches; root config change gives no paths and no skip; `_execute` returns `skipped` after `unavailable`; affected scopes are `.` plus scope_of each changed path; cli `--changed` nargs="?" const=""; parser.error with baseline flags; ChangedFilesError prints `pyrepnix: <msg>` and returns 2.
+
+STATUS: done
+EVIDENCE: `python -m pytest tests/test_check_changed.py -q` printed `11 passed`; `-k bar` printed `1 passed, 10 deselected`; `python -m pytest -q` printed `158 passed`; `python -m pyrepnix check --help | grep -- --changed` printed `[--changed [BASE]]`.
+REVIEW: PASS
