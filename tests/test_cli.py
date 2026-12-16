@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from pyrepnix.cli import main
 
 RUFF_FINDING = json.dumps(
@@ -12,6 +14,40 @@ RUFF_FINDING = json.dumps(
 def run(repo, capsys, *args: str) -> tuple[int, str]:
     code = main(["--no-color", "-C", str(repo.root), *args])
     return code, capsys.readouterr().out
+
+
+def test_no_arguments_shows_starting_commands(capsys) -> None:
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    assert "pyrepnix audit" in out and "pyrepnix setup --plan" in out and "pyrepnix check --details" in out
+
+
+def test_category_typo_suggests_a_valid_command(capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["check", "linnt"])
+    assert error.value.code == 2
+    assert "Did you mean 'lint'?" in capsys.readouterr().err
+
+
+def test_global_flags_after_the_command_and_space_separated_providers(repo, capsys) -> None:
+    args = ["setup", "--plan", "--format", "json", "--select", "mypy,", "black", "codespell"]
+    assert main([*args, "-C", str(repo.root), "--no-color"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["root"] == str(repo.root)
+    assert plan["select"] == ["mypy", "black", "codespell"]
+    assert main(["categories"]) == 0
+    assert "ruff-format" in capsys.readouterr().out
+
+
+def test_misplaced_changed_category_gets_an_example(repo, capsys) -> None:
+    assert main(["check", "-C", str(repo.root), "--changed", "lint"]) == 2
+    assert "pyrepnix check lint --changed" in capsys.readouterr().err
+
+
+def test_cannot_write_report_exits_2(repo, capsys) -> None:
+    repo.tool("ruff", stdout="[]")
+    assert main(["check", "lint", "-C", str(repo.root), "--output", str(repo.root)]) == 2
+    assert "could not write report" in capsys.readouterr().err
 
 
 def test_audit_reports_coverage_and_recommendations(repo, capsys) -> None:

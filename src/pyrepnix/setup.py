@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from pyrepnix.audit import run_audit
-from pyrepnix.config.settings import Config
+from pyrepnix.config.settings import Config, suggest
 from pyrepnix.providers.base import Provider, detect
 from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID
 from pyrepnix.providers.targets import source_targets
@@ -173,7 +173,8 @@ def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None)
         unknown = [i for i in select if i not in PROVIDERS_BY_ID]
         if unknown:
             valid = ", ".join(sorted(p.id for p in PROVIDERS))
-            raise SetupError(f"unknown provider id(s): {', '.join(unknown)}. Valid ids: {valid}")
+            hint = suggest(unknown[0], PROVIDERS_BY_ID)
+            raise SetupError(f"unknown provider id(s): {', '.join(unknown)}.{hint} Valid ids: {valid}")
         ids = list(select)
     ids = list(dict.fromkeys(ids))
 
@@ -244,7 +245,7 @@ def load_saved_plan(ctx: RepositoryContext, config: Config, path: Path) -> Setup
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise SetupError(f"cannot read the saved plan {path}: {error}") from error
     if not isinstance(data, dict) or data.get("kind") != "pyrepnix-setup-plan":
         raise SetupError(f"{path} is not a pyrepnix setup plan.")
@@ -331,7 +332,7 @@ def apply_plan(
         )
         return _refuse(f"the plan has conflicts, nothing was changed: {reasons}")
     if plan.nothing_to_add:
-        print("Nothing left to add.")
+        print(render(plan) if plan.manual else "Nothing left to add.")
         return 0
     install = None
     if plan.install_argv:

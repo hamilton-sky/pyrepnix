@@ -226,7 +226,7 @@ def detect_repository(root: Path) -> RepositoryContext:
     if "pyproject.toml" in file_set:
         try:
             pyproject = load_toml(root / "pyproject.toml")
-        except (TOMLDecodeError, OSError) as error:
+        except (TOMLDecodeError, UnicodeDecodeError, OSError) as error:
             diagnostics.append(f"pyproject.toml could not be parsed: {error}")
     tool = pyproject.get("tool", {}) if isinstance(pyproject.get("tool"), dict) else {}
     deps = _collect_dependencies(root, pyproject, files)

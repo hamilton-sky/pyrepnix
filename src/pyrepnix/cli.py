@@ -1,4 +1,4 @@
-"""Command-line interface: `pyrepnix audit` and `pyrepnix check`."""
+"""Command-line interface for pyrepnix."""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ from pyrepnix import __version__
 from pyrepnix.audit import run_audit
 from pyrepnix.check import run_check
 from pyrepnix.config.baseline import BaselineError, write_baseline
-from pyrepnix.config.settings import ConfigError, load_config
-from pyrepnix.core.categories import CATEGORY_IDS
+from pyrepnix.config.settings import ConfigError, load_config, suggest
+from pyrepnix.core.categories import CATEGORIES, CATEGORY_IDS
 from pyrepnix.fix import run_fix
+from pyrepnix.providers.catalog import PROVIDERS
 from pyrepnix.reporting import reporters
 from pyrepnix.reporting.terminal import Painter, use_color
 from pyrepnix.repository.changes import ChangedFilesError, changed_files
@@ -22,25 +23,53 @@ from pyrepnix.setup import SetupError, apply_plan, build_plan, load_saved_plan
 EXIT_ERROR = 2
 
 
+def _category(value: str) -> str:
+    if value in CATEGORY_IDS:
+        return value
+    hint = suggest(value, CATEGORY_IDS)
+    raise argparse.ArgumentTypeError(f"unknown category '{value}'.{hint} Run `pyrepnix categories` to list them.")
+
+
 def build_parser() -> argparse.ArgumentParser:
+    # A subcommand's defaults must not overwrite flags supplied before the command.
+    common = argparse.ArgumentParser(add_help=False, argument_default=argparse.SUPPRESS)
+    common.add_argument("-C", "--cwd", type=Path, metavar="PATH", help="repository root (default: current directory)")
+    common.add_argument("--no-color", action="store_true", help="disable colored output")
     parser = argparse.ArgumentParser(
         prog="pyrepnix",
-        description="Local-first repository health for Python projects: audit → check.",
-        epilog="A Python port of RepNix (https://github.com/zakaihamilton/repnix).",
+        parents=[common],
+        description="Find and run the quality checks in a Python repository.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Getting started
+  pyrepnix audit              See which checks are already in place
+  pyrepnix setup --plan       Preview suggested changes without applying them
+  pyrepnix check --details    Run checks and show how to address findings
+  pyrepnix check lint -C app  Check just linting in the app directory
+
+Run pyrepnix COMMAND --help for more examples.""",
     )
     parser.add_argument("--version", action="version", version=f"pyrepnix {__version__}")
-    parser.add_argument(
-        "-C", "--cwd", type=Path, default=Path.cwd(), help="repository root (default: current directory)"
-    )
-    parser.add_argument("--no-color", action="store_true", help="disable colored output")
-    sub = parser.add_subparsers(dest="command", required=True, metavar="command")
+    sub = parser.add_subparsers(dest="command", required=True, title="commands", metavar="command")
 
-    audit = sub.add_parser("audit", help="see what the repository already checks and what is missing (read-only)")
-    audit.add_argument("--details", action="store_true", help="show evidence for every detected provider")
+    audit = sub.add_parser("audit", parents=[common], help="see existing checks and gaps (read-only)")
+    audit.add_argument("--details", action="store_true", help="show detection evidence and all recommendations")
     audit.add_argument("--format", choices=("text", "json", "markdown"), default="text")
 
-    check = sub.add_parser("check", help="run every active health check and report one result")
-    check.add_argument("category", nargs="?", choices=CATEGORY_IDS, metavar="category", help="run only this category")
+    check = sub.add_parser(
+        "check",
+        parents=[common],
+        help="run active checks and report the results",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples
+  pyrepnix check tests
+  pyrepnix check lint --changed
+  pyrepnix check --changed origin/main
+  pyrepnix check --format json --output report.json
+
+Put the category before --changed. Run pyrepnix categories for the full list.
+Exit codes are 0 for success, 1 for findings and 2 for an incomplete check.""",
+    )
+    check.add_argument("category", nargs="?", type=_category, help="run one category, such as lint or tests")
     check.add_argument("--details", action="store_true", help="show findings, locations, and remediation")
     check.add_argument("--format", choices=("text", "json", "sarif", "github", "markdown"), default="text")
     check.add_argument("--output", type=Path, help="write the formatted report to this file")
@@ -58,18 +87,36 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--prune-baseline", action="store_true", help="drop resolved findings from the baseline")
     group.add_argument("--no-baseline", action="store_true", help="ignore the baseline for this run")
 
-    fix = sub.add_parser("fix", help="run the fixers of the active tools, then re-check what they touched")
-    fix.add_argument("category", nargs="?", choices=CATEGORY_IDS, metavar="category", help="fix only this category")
+    fix = sub.add_parser(
+        "fix",
+        parents=[common],
+        help="apply automatic fixes to files and re-check",
+        epilog="Example: pyrepnix fix format",
+    )
+    fix.add_argument("category", nargs="?", type=_category, help="fix one category, such as lint or format")
     fix.add_argument("--no-check", action="store_true", help="skip the re-check after fixing")
 
-    setup = sub.add_parser("setup", help="plan the packages and [tool.X] sections the baseline checks need")
+    setup = sub.add_parser(
+        "setup",
+        parents=[common],
+        help="preview or install recommended tools",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples
+  pyrepnix setup --plan --select ruff pytest
+  pyrepnix setup --plan --format json > plan.json
+  pyrepnix setup --apply-plan plan.json
+
+Run pyrepnix categories to find provider IDs. Setup asks before changing files.""",
+    )
     setup.add_argument("--plan", action="store_true", help="print the setup plan without changing anything")
     setup.add_argument("--format", choices=("text", "json"), default=None, help="plan format (only with --plan)")
-    setup.add_argument("--select", help="comma-separated provider ids to plan instead of the baseline")
+    setup.add_argument(
+        "--select", nargs="+", action="extend", metavar="ID", help="provider IDs separated by spaces or commas"
+    )
     setup.add_argument("--apply-plan", type=Path, metavar="FILE", help="apply a plan saved with --plan --format json")
     setup.add_argument("--yes", action="store_true", help="apply the plan without asking")
 
-    sub.add_parser("categories", help="list health categories")
+    sub.add_parser("categories", parents=[common], help="list category names and provider IDs")
     return parser
 
 
@@ -82,35 +129,41 @@ def _emit(text: str, output: Path | None) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
+    if not (sys.argv[1:] if argv is None else argv):
+        parser.print_help()
+        return 0
     args = parser.parse_args(argv)
     if args.command == "setup" and args.format is not None and not args.plan:
         parser.error("--format is only accepted with --plan")
     if args.command == "setup" and args.yes and args.plan:
         parser.error("--yes cannot be combined with --plan")
-    if args.command == "setup" and args.apply_plan is not None and (args.plan or args.select):
+    if args.command == "setup" and args.apply_plan is not None and (args.plan or args.select is not None):
         parser.error("--apply-plan cannot be combined with --plan or --select")
     if args.command == "check" and args.changed is not None and (args.write_baseline or args.prune_baseline):
         parser.error("--changed cannot be combined with --write-baseline or --prune-baseline")
     if args.command == "check" and args.category and (args.write_baseline or args.prune_baseline):
         parser.error("a category cannot be combined with --write-baseline or --prune-baseline")
     if args.command == "categories":
-        from pyrepnix.core.categories import CATEGORIES
-
         for cid, (label, description) in CATEGORIES.items():
-            print(f"{cid:<18}{label}: {description}")
+            providers = ", ".join(p.id for p in PROVIDERS if cid in p.categories)
+            print(f"{cid:<18}{label} — {description}\n{'':18}Providers: {providers}")
         return 0
 
-    root = args.cwd.resolve()
+    root = getattr(args, "cwd", Path.cwd()).resolve()
     if not root.is_dir():
         print(f"pyrepnix: {root} is not a directory", file=sys.stderr)
         return EXIT_ERROR
     ctx = detect_repository(root)
     try:
+        if args.command in ("check", "fix"):
+            for diagnostic in ctx.diagnostics:
+                if diagnostic.startswith("pyproject.toml"):
+                    raise ConfigError(diagnostic)
         config = load_config(root, ctx.pyproject, [s.path for s in ctx.scopes])
     except ConfigError as error:
         print(f"pyrepnix: invalid configuration: {error}", file=sys.stderr)
         return EXIT_ERROR
-    paint = Painter(use_color() and not args.no_color and getattr(args, "output", None) is None)
+    paint = Painter(use_color() and not getattr(args, "no_color", False) and getattr(args, "output", None) is None)
 
     if args.command == "audit":
         report = run_audit(ctx, config)
@@ -141,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         return fixed.exit_code
 
     if args.command == "setup":
-        select = [i.strip() for i in args.select.split(",") if i.strip()] if args.select else None
+        select = [i.strip() for arg in args.select for i in arg.split(",") if i.strip()] if args.select else None
         if select == []:
             parser.error("--select needs at least one provider id")
         try:
@@ -168,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
             changed = changed_files(root, args.changed or None, float(config.timeout_seconds))
         except ChangedFilesError as error:
             print(f"pyrepnix: {error}", file=sys.stderr)
+            if args.changed in CATEGORY_IDS and not args.category:
+                print(f"To check a category, use `pyrepnix check {args.changed} --changed`.", file=sys.stderr)
             return EXIT_ERROR
     try:
         run = run_check(
@@ -204,7 +259,11 @@ def main(argv: list[str] | None = None) -> int:
         text = reporters.render_markdown(run, only_new=args.only_new)
     else:
         text = reporters.render_check(run, paint, details=args.details, only_new=args.only_new)
-    _emit(text, args.output)
+    try:
+        _emit(text, args.output)
+    except OSError as error:
+        print(f"pyrepnix: could not write report: {error}", file=sys.stderr)
+        return EXIT_ERROR
     if args.output is not None and args.format != "text":
         print(reporters.render_check(run, paint, details=False, only_new=args.only_new), file=sys.stderr)
     return run.exit_code
