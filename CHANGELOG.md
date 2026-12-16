@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-16)
 
 - Add a quick start, category and provider suggestions, flexible placement of `-C` and `--no-color`, and space-separated provider IDs for `setup --select`.
 - Show a sample finding per tool, include the settings in setup previews, and apply `--only-new` to every report format.
