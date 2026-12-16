@@ -99,7 +99,7 @@ def test_default_plan_covers_the_baseline_recommendations(cli, repo):
     assert set(plan["packages"]) == BASELINE_PACKAGES
     sections = {(s["provider"], s["table"], s["text"]) for s in plan["sections"]}
     assert sections == {
-        ("mypy", "tool.mypy", "[tool.mypy]\n"),
+        ("mypy", "tool.mypy", '[tool.mypy]\nfiles = ["src"]\n'),
         ("ruff-format", "tool.ruff.format", "[tool.ruff.format]\n"),
     }
 

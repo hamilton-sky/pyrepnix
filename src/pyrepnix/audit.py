@@ -172,6 +172,12 @@ def run_audit(ctx: RepositoryContext, config: Config) -> AuditReport:
     for category in CATEGORY_IDS:
         mode = config.mode(category)
         relevant = [s for s in statuses[category] if provider_applies(s.provider, ctx, config)]
+        # Built-ins such as unittest are always available, even in projects that never use them.
+        shown = [
+            s
+            for s in relevant
+            if s.detection.active or s.detection.configured or (s.detection.installed and not s.provider.builtin)
+        ]
         has_custom = any(c.category == category for c in config.custom_checks)
         coverage: Coverage
         if mode == "off":
@@ -180,11 +186,10 @@ def run_audit(ctx: RepositoryContext, config: Config) -> AuditReport:
             coverage = "not-applicable"
         elif has_custom or any(s.detection.active for s in relevant):
             coverage = "covered"
-        elif any(s.detection.installed or s.detection.configured for s in relevant):
+        elif shown:
             coverage = "partial"
         else:
             coverage = "missing"
-        shown = [s for s in relevant if s.detection.installed or s.detection.configured]
         recommendation = None
         if coverage == "missing":
             recommendation = _recommend(category, ctx)

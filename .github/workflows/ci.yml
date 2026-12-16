@@ -30,5 +30,9 @@ jobs:
         run: mypy
       - name: Test
         run: coverage run -m pytest && coverage report
+      - name: Acceptance tests
+        run: |
+          python -m pytest plans/setup-and-fix/acceptance -q
+          python -m pytest plans/scopes-and-changed/acceptance -q
       - name: Dogfood (pyrepnix checks itself)
         run: pyrepnix check --details

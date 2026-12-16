@@ -51,6 +51,13 @@ def test_default_plan_lists_missing_packages_and_sections(repo, capsys) -> None:
     assert "pyproject.toml" in data["files"]
 
 
+def test_default_plan_recommends_pytest_only_without_a_test_runner(repo, capsys) -> None:
+    repo.write("pyproject.toml", BARE)
+    assert "pytest" in plan(repo, capsys)[1]["packages"]
+    repo.write("tests/test_demo.py", "import unittest\n")
+    assert "pytest" not in plan(repo, capsys)[1]["packages"]
+
+
 def test_ruff_appears_once(repo, capsys) -> None:
     repo.write("pyproject.toml", BARE)
     code, data = plan(repo, capsys, "--select", "ruff,ruff-format")

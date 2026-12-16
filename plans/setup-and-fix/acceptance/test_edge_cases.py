@@ -75,7 +75,7 @@ def test_a_file_without_a_final_newline_gets_one_before_the_appended_block(cli, 
     assert new.startswith(old)
     assert new[len(old) : len(old) + 1] == b"\n"
     assert MARKER.encode() in new[len(old) :]
-    assert tomllib.loads(new.decode())["tool"]["mypy"] == {}
+    assert tomllib.loads(new.decode())["tool"]["mypy"] == {"files": ["src"]}
 
 
 # | Black selected while Ruff formatter is active (or mypy with Pyright, Flake8 with Ruff) | conflict naming
