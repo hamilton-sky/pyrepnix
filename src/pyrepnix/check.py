@@ -59,7 +59,7 @@ class HealthRun:
     def status(self) -> str:
         return "error" if self.exit_code == 2 else "findings" if self.exit_code == 1 else "healthy"
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, only_new: bool = False) -> dict[str, Any]:
         return {
             "schemaVersion": 1,
             "tool": {"name": "pyrepnix", "version": __version__},
@@ -80,7 +80,7 @@ class HealthRun:
                 "missingRequired": self.missing_required,
                 "exitCode": self.exit_code,
             },
-            "results": [r.to_dict() for r in self.results],
+            "results": [r.to_dict(only_new) for r in self.results],
         }
 
 

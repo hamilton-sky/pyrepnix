@@ -250,11 +250,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.format == "json":
-        text = reporters.render_json(run.to_dict())
+        text = reporters.render_json(run.to_dict(only_new=args.only_new))
     elif args.format == "sarif":
-        text = reporters.render_sarif(run)
+        text = reporters.render_sarif(run, only_new=args.only_new)
     elif args.format == "github":
-        text = reporters.render_github(run)
+        text = reporters.render_github(run, only_new=args.only_new)
     elif args.format == "markdown":
         text = reporters.render_markdown(run, only_new=args.only_new)
     else:

@@ -26,6 +26,27 @@ def test_audit_markdown_and_details(repo, capsys) -> None:
     assert "ruff declared in dependency-groups.dev" in out
 
 
+def test_brief_output_shows_an_actionable_finding(repo, capsys) -> None:
+    repo.tool("ruff", stdout='[{"code":"F401","filename":"example.py","message":"unused import","location":{"row":4}}]')
+    code, out = run(repo, capsys, "check", "lint")
+    assert code == 1 and "example.py:4" in out and "F401: unused import" in out
+    assert "--details" in out
+
+
+@pytest.mark.parametrize("fmt", ["text", "json", "markdown", "sarif", "github"])
+def test_only_new_filters_reviewed_findings_in_every_format(repo, capsys, fmt) -> None:
+    repo.tool("ruff", stdout="[]")
+    old = "FAILED tests/test_demo.py::test_old - reviewed\n"
+    repo.tool("pytest", stdout=old, exit_code=1)
+    assert run(repo, capsys, "check", "--write-baseline")[0] == 0
+    repo.tool("pytest", stdout=old + "FAILED tests/test_demo.py::test_new - regression\n", exit_code=1)
+    code, out = run(repo, capsys, "check", "--only-new", "--format", fmt)
+    assert code == 1 and "test_new" in out and "test_old" not in out
+    if fmt == "json":
+        summary = json.loads(out)["summary"]
+        assert summary["newFindings"] == summary["existingFindings"] == 1
+
+
 def test_markdown_report_and_output_file(repo, capsys) -> None:
     repo.tool("ruff", stdout="[]")
     repo.tool("pytest", stdout="FAILED tests/test_demo.py::test_ok - boom\n", exit_code=1)
@@ -199,9 +220,11 @@ def test_scoped_sarif_github_markdown(repo) -> None:
     [item] = json.loads(render_sarif(run_))["runs"][0]["results"]
     assert item["properties"] == {"scope": "pkg/a"}
     github = render_github(run_).splitlines()
+    assert any("Tests is required in pkg/b" in line for line in github)
     assert any("title=ruff (lint%2C pkg/a)" in line for line in github)
     assert any("title=pytest (tests%2C pkg/b)" in line for line in github)
     md = render_markdown(run_)
+    assert "Tests is required in pkg/b" in md
     assert "| Category | Provider | Scope | Status | Findings |" in md
     assert "| Linting | Ruff | pkg/a | fail | 1 |" in md and "| Type safety | Mypy |  | pass | 0 |" in md
     assert "`a.py:3` (pkg/a) bad thing" in md

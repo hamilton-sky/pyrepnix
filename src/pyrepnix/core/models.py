@@ -79,14 +79,17 @@ class HealthResult:
     command: list[str] | None = None
     scope: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
+    def visible_findings(self, only_new: bool) -> list[Finding]:
+        return [f for f in self.findings if f.baseline_state == "new"] if only_new else self.findings
+
+    def to_dict(self, only_new: bool = False) -> dict[str, Any]:
         data: dict[str, Any] = {
             "provider": self.provider,
             "name": self.name,
             "category": self.category,
             "status": self.status,
             "durationMs": self.duration_ms,
-            "findings": [f.to_dict() for f in self.findings],
+            "findings": [f.to_dict() for f in self.visible_findings(only_new)],
         }
         if self.message:
             data["message"] = self.message

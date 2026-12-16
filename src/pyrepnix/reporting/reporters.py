@@ -49,7 +49,9 @@ def render_audit(report: AuditReport, paint: Painter, details: bool = False) -> 
         if cat.coverage == "not-applicable" and not details:
             continue
         mark, color = COVERAGE_MARK[cat.coverage]
-        active = [s.provider.name for s in cat.providers if s.detection.active]
+        if cat.coverage == "missing" and cat.mode != "required":
+            mark, color = "○", "dim"
+        active = [s.provider.name for s in cat.providers if s.detection.active and cat.mode != "off"]
         label = f"{category_label(cat.category):<26}"
         suffix = ", ".join(active) if active else cat.coverage.replace("-", " ")
         required = paint(" (required)", "bold") if cat.mode == "required" else ""
@@ -62,11 +64,18 @@ def render_audit(report: AuditReport, paint: Painter, details: bool = False) -> 
     recs = report.recommendations
     if recs:
         lines += ["", paint("Recommended next steps", "bold")]
-        for rec in recs:
-            lines.append(f"  [{rec.priority}] {category_label(rec.category)}: {rec.provider}. {rec.reason}")
-            for step in rec.install:
-                lines.append(paint(f"      {step}", "cyan"))
-    else:
+        if not details:
+            baseline = [rec.provider for rec in recs if rec.priority == "baseline"]
+            if baseline:
+                lines.append("  Suggested tools: " + ", ".join(baseline))
+                lines.append("  Preview changes with `pyrepnix setup --plan`.")
+            lines.append("  Run `pyrepnix audit --details` for all recommendations and install commands.")
+        else:
+            for rec in recs:
+                lines.append(f"  [{rec.priority}] {category_label(rec.category)}: {rec.provider}. {rec.reason}")
+                for step in rec.install:
+                    lines.append(paint(f"      {step}", "cyan"))
+    elif not report.missing_required:
         lines += ["", paint("Every applicable category is covered.", "green")]
     if report.missing_required:
         lines += [
@@ -82,7 +91,7 @@ def render_audit_markdown(report: AuditReport) -> str:
     for cat in report.categories:
         if cat.coverage == "not-applicable":
             continue
-        active = ", ".join(s.provider.name for s in cat.providers if s.detection.active) or "—"
+        active = ", ".join(s.provider.name for s in cat.providers if s.detection.active and cat.mode != "off") or "—"
         lines.append(f"| {category_label(cat.category)} | {cat.coverage} | {active} |")
     if report.recommendations:
         lines += ["", "## Recommendations", ""]
@@ -103,10 +112,22 @@ def _location(f: Finding) -> str:
     return f.file + (f":{f.line}" if f.line else "") + (f":{f.column}" if f.line and f.column else "")
 
 
+def _missing_messages(run: HealthRun) -> list[str]:
+    messages = []
+    for entry in run.missing_required:
+        category, _, scope = entry.partition("@")
+        where = f" in {scope}" if scope else ""
+        messages.append(
+            f"{category_label(category)} is required{where} but has no active provider. Run `pyrepnix audit`."
+        )
+    return messages
+
+
 def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new: bool = False) -> str:
     lines = [paint("pyrepnix check", "bold") + paint(f"  {run.ctx.root}", "dim"), ""]
     if not run.results and not run.missing_required:
         lines.append(paint("No applicable health checks ran. Run `pyrepnix audit` to see what is missing.", "yellow"))
+        return "\n".join(lines)
     by_category: dict[str, list[HealthResult]] = defaultdict(list)
     for result in run.results:
         by_category[result.category].append(result)
@@ -114,16 +135,28 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
         lines.append(paint(category_label(category), "bold"))
         for result in results:
             mark, color = STATUS_MARK[result.status]
-            findings = [f for f in result.findings if not only_new or f.baseline_state == "new"]
+            findings = result.visible_findings(only_new)
             count = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}" if findings else result.status
             if result.status == "error":
                 count = "could not run"
+            elif result.findings and all(f.baseline_state == "existing" for f in result.findings):
+                if run.exit_code == 0:
+                    mark, color = "·", "dim"
+                count = "no new findings" if only_new else f"{len(findings)} in baseline"
             timing = paint(f" {result.duration_ms / 1000:.1f}s", "dim") if result.duration_ms else ""
             name = f"{result.name} [{result.scope}]" if result.scope else result.name
-            lines.append(f"  {paint(mark, color)} {name:<22}{count}{timing}")
-            if result.message and (details or result.status in ("error", "skipped")):
+            lines.append(f"  {paint(mark, color)} {name:<21} {count}{timing}")
+            if result.message:
                 for msg_line in result.message.splitlines()[: 20 if details else 4]:
                     lines.append(paint(f"      {msg_line}", "yellow" if result.status != "error" else "red"))
+            if not details and findings:
+                preview = next((f for f in findings if f.baseline_state != "existing"), findings[0])
+                if preview.baseline_state != "existing" or run.exit_code == 1:
+                    loc = _location(preview)
+                    message = (preview.message.splitlines() or [""])[0]
+                    if len(message) > 120:
+                        message = message[:119] + "…"
+                    lines.append(f"      {loc + '  ' if loc else ''}{message}")
             if details:
                 for finding in findings[:200]:
                     sev_color = {"error": "red", "warning": "yellow", "info": "blue"}[finding.severity]
@@ -140,15 +173,8 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
                 if len(findings) > 200:
                     lines.append(paint(f"      … {len(findings) - 200} more (use --format json)", "dim"))
         lines.append("")
-    for entry in run.missing_required:
-        category, _, scope = entry.partition("@")
-        where = f" in {scope}" if scope else ""
-        lines.append(
-            paint(
-                f"✘ {category_label(category)} is required{where} but has no active provider. Run `pyrepnix audit`.",
-                "red",
-            )
-        )
+    for message in _missing_messages(run):
+        lines.append(paint(f"✘ {message}", "red"))
     total = len(run.findings)
     summary = f"{total} finding{'s' if total != 1 else ''}"
     if run.baseline_used:
@@ -158,10 +184,13 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
         summary += ")"
     if run.errors:
         summary += f", {run.errors} check error{'s' if run.errors != 1 else ''}"
+    if run.missing_required:
+        missing = len(run.missing_required)
+        summary += f", {missing} required check{'s' if missing != 1 else ''} missing"
     color = {"healthy": "green", "findings": "yellow", "error": "red"}[run.status]
     lines.append(paint(f"Result: {run.status} — {summary}", "bold", color))
-    if not details and run.findings:
-        lines.append(paint("Run `pyrepnix check --details` for locations and remediation.", "dim"))
+    if not details and (run.new_findings or (run.exit_code == 1 and not only_new)):
+        lines.append(paint("Run `pyrepnix check --details` for more findings and suggested fixes.", "dim"))
     return "\n".join(lines)
 
 
@@ -176,7 +205,8 @@ def render_setup_plan(plan: SetupPlan, paint: Painter) -> str:
             lines.append(f"Install (manual): {plan.install_manual}")
     if plan.sections:
         lines.append("Sections to add to pyproject.toml:")
-        lines.extend(f"  [{s.table}]  ({s.provider})" for s in plan.sections)
+        for section in plan.sections:
+            lines.extend(f"  {line}" for line in section.text.splitlines())
     if plan.manual:
         lines.append("Manual steps:")
         lines.extend(f"  - {item}" for item in plan.manual)
@@ -185,7 +215,7 @@ def render_setup_plan(plan: SetupPlan, paint: Painter) -> str:
         for conflict in plan.conflicts:
             names = " / ".join(conflict["providers"])
             lines.append(paint(f"  - {names + ': ' if names else ''}{conflict['reason']}", "red"))
-    if plan.nothing_to_add:
+    if plan.nothing_to_add and not plan.manual:
         lines.append(paint("Nothing left to add.", "green"))
     return "\n".join(lines)
 
@@ -198,10 +228,10 @@ def _rule_id(f: Finding) -> str:
     return f.rule_id or f"{f.provider}/{f.type}"
 
 
-def render_sarif(run: HealthRun) -> str:
+def render_sarif(run: HealthRun, only_new: bool = False) -> str:
     from pyrepnix import __version__
 
-    findings = run.findings
+    findings = [f for result in run.results for f in result.visible_findings(only_new)]
     rules: dict[str, dict[str, object]] = {}
     for f in findings:
         rule: dict[str, object] = {
@@ -265,15 +295,15 @@ def _escape_prop(value: str) -> str:
     return _escape_data(value).replace(":", "%3A").replace(",", "%2C")
 
 
-def render_github(run: HealthRun) -> str:
-    lines = []
+def render_github(run: HealthRun, only_new: bool = False) -> str:
+    lines = [f"::error title=Missing required check::{_escape_data(message)}" for message in _missing_messages(run)]
     for result in run.results:
         if result.status == "error":
             title = _escape_prop(f"{result.name} ({_with_scope(result.category, result.scope)})")
             lines.append(
                 f"::error title={title}::{_escape_data(result.message or result.name + ' could not complete.')}"
             )
-        for f in result.findings:
+        for f in result.visible_findings(only_new):
             level = "error" if f.severity == "error" else "warning" if f.severity == "warning" else "notice"
             title = f"{f.provider} ({_with_scope(f.category, f.scope)})"
             props = [("file", f.file), ("line", f.line), ("col", f.column), ("title", title)]
@@ -296,9 +326,12 @@ def render_markdown(run: HealthRun, only_new: bool = False) -> str:
         lines += ["| Category | Provider | Status | Findings |", "| --- | --- | --- | --- |"]
     for r in run.results:
         scope_cell = f" {_cell(r.scope or '')} |" if scoped else ""
-        lines.append(f"| {category_label(r.category)} | {r.name} |{scope_cell} {r.status} | {len(r.findings)} |")
+        count = len(r.visible_findings(only_new))
+        lines.append(f"| {category_label(r.category)} | {_cell(r.name)} |{scope_cell} {r.status} | {count} |")
+    for message in _missing_messages(run):
+        lines.append(f"\n**Missing required check** — {_cell(message)}")
     for r in run.results:
-        findings = [f for f in r.findings if not only_new or f.baseline_state == "new"]
+        findings = r.visible_findings(only_new)
         if not findings and r.status != "error":
             continue
         lines += ["", f"## {r.name} ({category_label(r.category)})", ""]
@@ -307,5 +340,6 @@ def render_markdown(run: HealthRun, only_new: bool = False) -> str:
         for f in findings[:200]:
             loc = _location(f)
             tag = f" ({f.scope})" if f.scope else ""
-            lines.append(f"- **{f.severity}** {'`' + loc + '`' + tag + ' ' if loc else ''}{_cell(f.message)}")
+            location = f" `{loc}`" if loc else ""
+            lines.append(f"- **{f.severity}**{location}{tag} {_cell(f.message)}")
     return "\n".join(lines) + "\n"
