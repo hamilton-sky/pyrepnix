@@ -60,19 +60,13 @@ def simple(
         if error:
             return Outcome(error=error, commands=[result])
         text = {"stdout": result.stdout, "stderr": result.stderr}.get(stream, result.output)
-        if result.exit_code == 0:
-            try:
-                return Outcome(findings=parse(text, str(inp.ctx.root)), commands=[result])
-            except (ValueError, KeyError, TypeError, AttributeError):
-                return Outcome(commands=[result])
-        if result.exit_code in finding_codes:
+        if result.exit_code == 0 or result.exit_code in finding_codes:
+            # Tools such as Ruff use --exit-zero. Their report is the only signal of findings.
             try:
                 findings = parse(text, str(inp.ctx.root))
             except (ValueError, KeyError, TypeError, AttributeError) as exc:
-                return Outcome(
-                    error=f"{name} output could not be read ({exc}).\n{result.output[-2000:]}", commands=[result]
-                )
-            if findings:
+                return Outcome(error=f"{name} output could not be read ({exc}).", commands=[result])
+            if findings or result.exit_code == 0:
                 return Outcome(findings=findings, commands=[result])
             return Outcome(
                 findings=n.generic_failure(name.lower(), "lint", result.output, f"{name} reported problems."),
@@ -100,9 +94,12 @@ def _with_report_file(
             )
         text = report.read_text(encoding="utf-8") if report.is_file() else "[]"
         try:
-            return Outcome(findings=parse(text, str(inp.ctx.root)), commands=[result])
+            findings = parse(text, str(inp.ctx.root))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             return Outcome(error=f"{name} report could not be read ({exc}).", commands=[result])
+        if result.exit_code == 1 and not findings:
+            return Outcome(error=f"{name} exited with code 1 but produced no usable report.", commands=[result])
+        return Outcome(findings=findings, commands=[result])
 
     return runner
 
@@ -198,14 +195,18 @@ def _coverage_report(inp: RunInput, run: CommandResult, env: dict[str, str]) -> 
         fail_under = (inp.ctx.tool.get("coverage", {}).get("report", {}) or {}).get("fail_under")
         minimum = float(fail_under) if isinstance(fail_under, (int, float)) else None
     findings = []
-    if minimum is not None and total < minimum:
+    # coverage.py also reads .coveragerc, setup.cfg and tox.ini. Exit 2 means its threshold failed.
+    if (minimum is not None and total < minimum) or (report.exit_code == 2 and inp.config.coverage_min is None):
+        if minimum is None and (native := re.search(r"fail-under=(\d+(?:\.\d+)?)", report.output)):
+            minimum = float(native.group(1))
+        required = f"the required {minimum:g}%" if minimum is not None else "the configured coverage threshold"
         findings.append(
             Finding(
                 provider="coverage",
                 category="coverage",
                 type="coverage-below-threshold",
                 severity="error",
-                message=f"Line coverage is {total:.1f}%, below the required {minimum:g}%.",
+                message=f"Line coverage is {total:.1f}%, below {required}.",
                 rule_id="coverage/threshold",
                 remediation="Add tests for uncovered code, or lower the threshold deliberately.",
             )
@@ -781,7 +782,12 @@ PROVIDERS: tuple[Provider, ...] = (
         run=_coverage,
         tool_sections=("coverage",),
         config_files=(".coveragerc",),
-        ini_sections=(("setup.cfg", "coverage:run"), ("tox.ini", "coverage:run")),
+        ini_sections=(
+            ("setup.cfg", "coverage:run"),
+            ("tox.ini", "coverage:run"),
+            ("setup.cfg", "coverage:report"),
+            ("tox.ini", "coverage:report"),
+        ),
         usage=r"coverage\s+run|--cov\b",
         configured_check=lambda ctx, cfg: cfg.coverage_min is not None,
         applies=_has_tests,

@@ -24,9 +24,16 @@ def _rel(path: str | None, root: str) -> str | None:
     return path[2:] if path.startswith("./") else path
 
 
+def _diagnostics(output: str) -> list[dict[str, Any]]:
+    data = json.loads(output)
+    if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+        raise ValueError("expected a JSON list of diagnostics")
+    return data
+
+
 def ruff_check(output: str, root: str) -> list[Finding]:
     findings = []
-    for item in json.loads(output or "[]"):
+    for item in _diagnostics(output):
         code = item.get("code") or "syntax-error"
         loc = item.get("location") or {}
         findings.append(
@@ -165,7 +172,7 @@ PYLINT_SEVERITY: dict[str, Severity] = {
 
 def pylint(output: str, root: str) -> list[Finding]:
     findings = []
-    for item in json.loads(output or "[]"):
+    for item in _diagnostics(output):
         symbol = item.get("symbol") or item.get("message-id") or "message"
         duplicate = symbol == "duplicate-code"
         findings.append(
@@ -178,7 +185,7 @@ def pylint(output: str, root: str) -> list[Finding]:
                 rule_id=f"pylint/{symbol}",
                 file=_rel(item.get("path"), root),
                 line=item.get("line") or None,
-                column=(item.get("column") + 1) if isinstance(item.get("column"), int) else None,
+                column=(item["column"] + 1) if isinstance(item.get("column"), int) else None,
                 metadata={"fingerprint": item.get("message", "")[:200]} if duplicate else {},
             )
         )

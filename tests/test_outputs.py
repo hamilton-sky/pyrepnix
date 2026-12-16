@@ -124,6 +124,20 @@ def test_coverage_threshold(repo, capsys) -> None:
     assert result["findings"][0]["message"] == "Line coverage is 85.0%, below the required 90%."
 
 
+@pytest.mark.parametrize("output", ["", "{", "{}", "[null]"])
+def test_ruff_exit_zero_with_unreadable_report_is_a_check_error(repo, capsys, output) -> None:
+    repo.tool("ruff", stdout=output)
+    code, out = run(repo, capsys, "check", "lint", "--format", "json")
+    assert code == 2
+    assert "Ruff output could not be read" in json.loads(out)["results"][0]["message"]
+
+
+def test_missing_deptry_report_on_failure_is_a_check_error(repo, capsys) -> None:
+    repo.tool("deptry", exit_code=1)
+    code, out = run(repo, capsys, "check", "dead-code")
+    assert code == 2 and "no usable report" in out
+
+
 def test_category_off_skips_provider(repo, capsys) -> None:
     with (repo.root / "pyproject.toml").open("a") as fh:
         fh.write('\n[tool.pyrepnix.categories]\nlint = "off"\n')
