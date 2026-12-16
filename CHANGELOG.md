@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (2026-12-16)
+
+- Target a directory with `--isolated-imports` and configure independent working directories and search paths for nested suites. Group failures by cause and suggest local import roots without changing the search path.
+- Add `testEvidence` and aggregate test counts to summaries. Preserve the exit codes of existing custom commands.
+- Analyze completed GitHub Actions jobs with `ci-timing`, separating queue, setup, execution, cleanup and elapsed time. Compare similar runs and label inferred dependencies.
+- Add opt-in platform probes, guard CLI output on strict CP1252 pipes and check installed packages on Windows and macOS alongside Linux CI.
+
 ## 0.3.0 (2026-12-16)
 
 - Verify custom test commands with fresh JUnit XML or JSON and a minimum executed count. Label unverified successes and protect baselines after incomplete runs.

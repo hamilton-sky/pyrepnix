@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import re
 import sys
 from pathlib import Path
 
-from pyrepnix import __version__
+from pyrepnix import __version__, ci_timing
 from pyrepnix.audit import run_audit
 from pyrepnix.check import plan_tasks, run_check
 from pyrepnix.config.baseline import BaselineError, write_baseline
@@ -52,6 +55,16 @@ Run pyrepnix COMMAND --help for more examples.""",
     parser.add_argument("--version", action="version", version=f"pyrepnix {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, title="commands", metavar="command")
 
+    timing = sub.add_parser("ci-timing", parents=[common], help="analyze a completed GitHub Actions run")
+    timing.add_argument("file", type=Path, nargs="?", help="saved Actions jobs API response")
+    timing.add_argument("--run", type=int, help="download job timestamps via gh api")
+    timing.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="OWNER/REPO for --run")
+    comparison = timing.add_mutually_exclusive_group()
+    comparison.add_argument("--compare", type=Path, help="previous jobs JSON file")
+    comparison.add_argument("--compare-previous", action="store_true", help="find the previous similar run via gh")
+    timing.add_argument("--format", choices=("text", "json"), default="text")
+    timing.add_argument("--output", type=Path)
+
     audit = sub.add_parser("audit", parents=[common], help="see existing checks and gaps (read-only)")
     audit.add_argument("--details", action="store_true", help="show detection evidence and all recommendations")
     audit.add_argument("--format", choices=("text", "json", "markdown"), default="text")
@@ -63,7 +76,8 @@ Run pyrepnix COMMAND --help for more examples.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Examples
   pyrepnix check tests
-  pyrepnix check tests --isolated-imports
+  pyrepnix check tests --isolated-imports tests/py
+  pyrepnix check tests --probes
   pyrepnix check lint --changed --plan --history report.json
   pyrepnix check lint --changed
   pyrepnix check --changed origin/main
@@ -75,11 +89,19 @@ Exit codes are 0 for success, 1 for findings and 2 for an incomplete check.""",
     check.add_argument("category", nargs="?", type=_category, help="run one category, such as lint or tests")
     check.add_argument("--plan", action="store_true", help="preview checks without executing providers")
     check.add_argument("--history", type=Path, metavar="FILE", help="estimate times from a previous JSON check report")
-    check.add_argument(
+    diagnostic = check.add_mutually_exclusive_group()
+    diagnostic.add_argument(
+        "--probes",
+        nargs="?",
+        const="",
+        metavar="ID",
+        help="only run project-defined platform probes (executes project code)",
+    )
+    diagnostic.add_argument(
         "--isolated-imports",
         nargs="?",
         const="",
-        metavar="FILE",
+        metavar="FILE_OR_DIR",
         help="only import test modules in fresh interpreters (executes project code)",
     )
     check.add_argument("--details", action="store_true", help="show findings, locations, and remediation")
@@ -136,7 +158,15 @@ def _emit(text: str, output: Path | None) -> None:
     if output is not None:
         output.write_text(text + "\n", encoding="utf-8")
     else:
-        sys.stdout.write(text + "\n")
+        try:
+            sys.stdout.write(text + "\n")
+        except UnicodeEncodeError:
+            # Escape unsupported characters even on strict legacy Windows pipes.
+            # Use JSON escapes so a machine-readable report still round-trips.
+            if text.startswith("pyrepnix "):
+                text = text.replace("✔", "OK").replace("✘", "X").replace("—", "-").replace("→", "->")
+            safe = re.sub(r"[^\x00-\x7f]", lambda m: json.dumps(m[0])[1:-1], text)
+            sys.stdout.write(safe + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -158,15 +188,13 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--plan supports text or JSON without baseline writes or --only-new")
         if args.history and not args.plan:
             parser.error("--history requires --plan")
-        if args.isolated_imports is not None and (
+        if (args.isolated_imports is not None or args.probes is not None) and (
             args.category not in (None, "tests")
             or args.changed is not None
             or args.write_baseline
             or args.prune_baseline
         ):
-            parser.error(
-                "--isolated-imports checks tests only and cannot be combined with --changed or baseline writes"
-            )
+            parser.error("select isolated imports or probes with tests only, without --changed or baseline writes")
     if args.command == "check" and args.changed is not None and (args.write_baseline or args.prune_baseline):
         parser.error("--changed cannot be combined with --write-baseline or --prune-baseline")
     if args.command == "check" and args.category and (args.write_baseline or args.prune_baseline):
@@ -181,6 +209,24 @@ def main(argv: list[str] | None = None) -> int:
     if not root.is_dir():
         print(f"pyrepnix: {root} is not a directory", file=sys.stderr)
         return EXIT_ERROR
+    if args.command == "ci-timing":
+        if (args.run is None) == (args.file is None):
+            parser.error("ci-timing needs a jobs JSON file or --run ID")
+        if args.compare_previous and args.run is None:
+            parser.error("--compare-previous requires --run")
+        try:
+            timing = (
+                ci_timing.from_file(args.file)
+                if args.file is not None
+                else ci_timing.github_report(root, args.repo, args.run, args.compare_previous)
+            )
+            if args.compare:
+                timing["comparison"] = ci_timing.compare(timing, ci_timing.from_file(args.compare))
+            _emit(reporters.render_json(timing) if args.format == "json" else ci_timing.render(timing), args.output)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
+            print(f"pyrepnix: could not analyze CI timing: {error}", file=sys.stderr)
+            return EXIT_ERROR
+        return 0
     ctx = detect_repository(root)
     try:
         if args.command in ("check", "fix"):
@@ -253,7 +299,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"To check a category, use `pyrepnix check {args.changed} --changed`.", file=sys.stderr)
             return EXIT_ERROR
     if args.plan:
-        tasks, missing = plan_tasks(ctx, config, args.category, changed, args.isolated_imports)
+        tasks, missing = plan_tasks(
+            ctx, config, args.category, changed, args.isolated_imports, args.probes, preview=True
+        )
         try:
             plan = preview(tasks, missing, changed, args.history)
             _emit(reporters.render_json(plan) if args.format == "json" else render_preview(plan), args.output)
@@ -269,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
             use_baseline=not (args.no_baseline or args.write_baseline),
             changed=changed,
             isolated_imports=args.isolated_imports,
+            probes=args.probes,
             base=args.changed or None,
             provenance=args.format == "json",
         )
