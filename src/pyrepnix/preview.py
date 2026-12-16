@@ -12,7 +12,7 @@ from pyrepnix.check import Task, expanded_by
 Key = tuple[str, str, bool]
 
 
-def durations(path: Path) -> dict[Key, int]:
+def _history(path: Path) -> dict[Key, dict[str, Any]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         raise ValueError("expected a previous check JSON report")
@@ -21,24 +21,38 @@ def durations(path: Path) -> dict[Key, int]:
         if not isinstance(row, dict) or row.get("status") not in ("pass", "fail", "warn"):
             continue
         ms = row.get("durationMs")
-        provider, scope = row.get("provider"), row.get("scope", ".")
+        provider, scope = row.get("provider"), row.get("importSuite", row.get("scope", "."))
         if isinstance(provider, str) and isinstance(scope, str) and type(ms) is int and ms >= 0:
-            estimates[provider, scope, bool(row.get("paths"))] = ms
+            estimates[provider, scope, bool(row.get("paths"))] = row
     return estimates
 
 
 def preview(
     tasks: list[Task], missing: list[str], changed: Collection[str] | None, history: Path | None
 ) -> dict[str, Any]:
-    estimates = durations(history) if history else {}
+    estimates = _history(history) if history else {}
     rows = []
     for task in tasks:
         for part in [task.tests, task] if task.tests else [task]:
             provider = part.provider.id if part.provider else part.id
             scope = part.scope or "."
-            estimate = estimates.get((provider, scope, bool(part.paths)))
+            previous = estimates.get((provider, part.diagnostic.get("importSuite", scope), bool(part.paths)), {})
+            details = dict(part.diagnostic)
+            if "importSuite" in details and previous:
+                if previous.get("paths") != part.paths or any(
+                    details[key] != previous.get(key) for key in ("importCwd", "importPath")
+                ):
+                    previous = {}
+                elif isinstance(previous.get("importFailures"), list):
+                    details["previousFailures"] = [
+                        g
+                        for g in previous["importFailures"]
+                        if isinstance(g, dict) and isinstance(g.get("files"), list) and "exception" in g
+                    ]
+            estimate = previous.get("durationMs")
             rows.append(
                 {
+                    **details,
                     "provider": provider,
                     "category": part.category,
                     "scope": scope,
@@ -71,6 +85,15 @@ def render_preview(plan: dict[str, Any]) -> str:
             estimate = row["unavailable"]
         paths = f" ({len(row['paths'])} files)" if row["paths"] else ""
         lines.append(f"  {row['provider']} [{row['scope']}]{paths}  {row['reason']}  {estimate}")
+        if "importSuite" in row:
+            lines.append(f"    Suite {row['importSuite']}  cwd {row['importCwd']}  search {row['importPath']}")
+            for folder, modules in row["candidatePaths"].items():
+                lines.append(f"    Candidate {folder} for {', '.join(modules[:5])}")
+            for group in row.get("previousFailures", []):
+                module = f" ({group['module']})" if group.get("module") else ""
+                lines.append(f"    Previous {group['exception']}{module} in {len(group['files'])} module(s)")
+        if "probe" in row:
+            lines.append(f"    {', '.join(row['platforms'])}  cwd {row['cwd']}  timeout {row['timeoutSeconds']}s")
     if plan["missingRequired"]:
         lines.append("Missing required checks: " + ", ".join(plan["missingRequired"]))
     if not plan["tasks"]:

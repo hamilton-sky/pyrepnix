@@ -63,7 +63,9 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix check <category>` | Run one category, such as `dead-code` or `security`. | No |
 | `pyrepnix check [category] --changed [BASE]` | Check only what changed in git (and since `BASE`). See [Monorepos and workspaces](#monorepos-and-workspaces). | No |
 | `pyrepnix check --plan [--history FILE]` | Preview selected providers, scope, reasons and previous durations. | No |
-| `pyrepnix check tests --isolated-imports [FILE]` | Import test modules independently without running the suite. | Runs project code |
+| `pyrepnix check tests --isolated-imports [FILE_OR_DIR]` | Import test modules independently without running the suite. | Runs project code |
+| `pyrepnix check tests --probes [ID]` | Run the selected project probes on matching platforms. | Runs project code |
+| `pyrepnix ci-timing JOBS.json [--compare PREVIOUS.json]` | Explain queue time, setup, execution and the last job to finish. | No |
 | `pyrepnix check --details` | Show findings, locations, remediation, and baseline state. | No |
 | `pyrepnix check --format json\|sarif\|github\|markdown` | Machine-readable output, SARIF 2.1.0 for code scanning, GitHub annotations, or AI-ready Markdown. | No |
 | `pyrepnix check --only-new --output <file>` | Show only findings that are not in the baseline, written to a file. | Optional file |
@@ -171,11 +173,22 @@ The report path is relative to the repository root. Use a dedicated file for eac
 - Execution count equals collected minus skipped. Missing, unchanged, stale, malformed or oversized reports (over 32 MiB), all-skipped runs and counts below the minimum give exit 2. Incomplete checks cannot update a baseline. Pyrepnix compares file identity, size and modification time before and after the command. It trusts the runner to write honest results.
 - A nonzero command exit or failures or errors in a valid report produce findings, even if the other signal looks successful. Pyrepnix never estimates counts from console output.
 
+Each test result and the overall `summary` include `testEvidence` and `testCounts`. Evidence describes the counts. A valid report can record failures, so a CI gate should also check the exit code and failed and errored totals.
+
+| Evidence | Meaning |
+| --- | --- |
+| `verified` | Every selected test runner provided counts with at least one executed test and met any minimum. |
+| `unknown` | A test command ran without counts, only diagnostics ran, or the selection contained no tests. |
+| `incomplete` | A test check was missing, skipped, empty, below its minimum or unable to finish. |
+
+Incomplete evidence takes precedence, followed by unknown. Totals cover only the reports received, with `null` when none supplied counts. A successful unverified command still exits 0. To require a verified pass, use a report and a positive minimum. The text and Markdown summaries show the evidence state and available executed and skipped totals.
+
 ### Find test modules that depend on import order
 
 ```bash
 pyrepnix check tests --isolated-imports --plan
 pyrepnix check tests --isolated-imports
+pyrepnix check tests --isolated-imports=tests/py
 pyrepnix check tests --isolated-imports=tests/test_checkpoint.py
 ```
 
@@ -188,6 +201,45 @@ Python runs in isolated mode with UTF-8 enabled. The search path starts with the
 import-cwd = "tests"
 import-path = ["src"]
 ```
+
+For repositories with independent test folders, give each suite its own table. Paths are relative to the repository root. The most specific matching directory wins. Each suite starts with an empty search list and its own directory as the working directory. It inherits no paths from the global defaults or an enclosing suite. Modules outside those directories continue to use the global settings.
+
+```toml
+[tool.pyrepnix.tests.suites."tests/py"]
+# The working directory defaults to tests/py.
+
+[tool.pyrepnix.tests.suites."packages/forkboard/tests"]
+import-path = ["packages/forkboard"]
+
+[tool.pyrepnix.tests.suites."plans/stories/acceptance"]
+import-cwd = "plans/stories/acceptance"
+```
+
+A directory target includes its descendants. An empty selection exits 2. The plan lists proposed search roots based on Python imports and local files. Suggestions can include optional imports or paths the module already adds at runtime. They are never applied automatically. Check the suite's actual runner before adding a root.
+
+Each suite's JSON result groups `importFailures` by exception and imported module, including affected files and candidate paths. Use `--details` for individual reproduction commands. A preview with `--history` shows prior failure groups and duration when the selected files and search settings match.
+
+### Run small platform regression checks
+
+A probe runs a project command only when requested. This example exercises a program that prints generated prompts to a strict CP1252 pipe, even on a UTF-8 workstation.
+
+```toml
+[[tool.pyrepnix.probes]]
+id = "prompt-encoding"
+command = ["{python}", "scripts/print_prompt.py"]
+cwd = "."
+platforms = ["windows", "linux", "macos"]
+timeout-seconds = 30
+env = { PYTHONIOENCODING = "cp1252:strict" }
+```
+
+```bash
+pyrepnix check tests --probes --plan
+pyrepnix check tests --probes=prompt-encoding
+pyrepnix check tests --probes --format json
+```
+
+The optional first argument `{python}` selects the same interpreter as isolated imports. The defaults are all three platforms, the repository root and 30 seconds. Environment overrides apply to the child process. Keep secrets out of arguments and command output. Other platforms show as skipped. A nonzero exit produces a finding, while a missing command, unknown ID or timeout gives exit 2. Probes and isolated imports run separately from the suite and cannot update baselines. Audit, preview and ordinary checks never run probes.
 
 ### Preview check scope and duration
 
@@ -207,7 +259,7 @@ The report captures the checked-out Git revision and dirty state before provider
 
 `inputs` records category selection, configuration files, baseline, changed paths, base, jobs and the report policy. Each result records `configured`, `available`, `executed`, `incomplete`, `status` (including `skipped`), scope, reason and paths. `command` is the primary replay command. `commands` preserves the actual argument lists for multi-command checks and private temporary reports. Review arguments before sharing reports. `toolVersion` comes from local package metadata or the built-in provider version and stays null when unknown. `testCounts` is null without structured evidence. Built-in pytest collects counts when it can use a private JUnit report.
 
-`summary.durationMs` measures elapsed check time. `environment` records Python, OS, architecture and available GitHub run identifiers. A CI integration can supply `PYREPNIX_CI_QUEUE_MS` and `PYREPNIX_CI_EXECUTION_MS` as nonnegative integers. The report keeps these separate in `environment.ciTiming.queueMs` and `environment.ciTiming.executionMs`. Pyrepnix makes no CI network requests.
+`summary.durationMs` measures elapsed check time. `environment` records Python, OS, architecture and available GitHub run identifiers. A CI integration can supply `PYREPNIX_CI_QUEUE_MS` and `PYREPNIX_CI_EXECUTION_MS` as nonnegative integers. The report keeps these separate in `environment.ciTiming.queueMs` and `environment.ciTiming.executionMs`. Ordinary checks never request CI data over the network.
 
 ## Monorepos and workspaces
 
@@ -256,9 +308,26 @@ Baseline writing and pruning require a full check, so they cannot be combined wi
 
 Or upload `pyrepnix check --format sarif --output pyrepnix.sarif` to GitHub code scanning.
 
+### Explain GitHub Actions timing
+
+Analyze a completed run with an authenticated GitHub CLI, or work offline with saved GitHub Actions jobs API responses. Inside Actions, `--repo` defaults to `GITHUB_REPOSITORY`.
+
+```bash
+pyrepnix ci-timing --repo hamilton-sky/pyrepnix --run 49831261571 --compare-previous
+pyrepnix ci-timing jobs.json --compare previous.json --format json --output timing.json
+```
+
+The online form reads job pages via `gh api`. The comparison looks through the last 30 completed runs of the same workflow for a previous success on the same event and, outside pull requests, the same branch. The offline form accepts one response or all pages from `gh api --paginate`. Comparisons match job names and list added and removed jobs separately.
+
+- Elapsed time spans the first job's creation through the final job's completion. If a creation timestamp is missing, the start time is used and the queue duration stays unknown. The sum of runner times measures resource use and can exceed elapsed time when jobs overlap.
+- Queue time runs from job creation to runner start. Setup includes leading checkout, tool setup, cache and install steps identified by name. Execution starts at the first work step and ends at post-job cleanup. Without step timestamps these phase estimates stay unknown.
+- The report identifies the last jobs to finish. For a precise dependency path, include `needs` arrays of upstream job names on all jobs, with `[]` for independent jobs. GitHub's jobs API omits those edges, so the estimated path follows the latest job that finished within five seconds before the next job was created. A timing coincidence alone cannot establish a dependency.
+
+This repository's [CI timing workflow](.github/workflows/timing.yml) publishes a job summary after CI and release runs. It uses the default branch and read-only access. Timing analysis runs separately from the release gate.
+
 ## Security and trust
 
-pyrepnix itself makes no network calls and installs nothing unless you run `pyrepnix setup`. `setup` asks first (or needs `--yes`), only appends to `pyproject.toml` (existing bytes and `[tool.X]` sections are never rewritten), and recomputes a saved plan before applying it, so the commands run never come from the plan file. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest or unittest runs your tests (once: when coverage.py is active, the suite runs under coverage and both results come from that run). Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
+Only the explicit `ci-timing --run` option asks GitHub for timing data. Only `pyrepnix setup` installs tools. `setup` asks first (or needs `--yes`), only appends to `pyproject.toml` (existing bytes and `[tool.X]` sections are never rewritten), and recomputes a saved plan before applying it, so the commands run never come from the plan file. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest or unittest runs your tests (once: when coverage.py is active, the suite runs under coverage and both results come from that run). Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
 
 ## Development
 

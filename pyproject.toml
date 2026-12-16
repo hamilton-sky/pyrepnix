@@ -66,3 +66,8 @@ source = ["pyrepnix"]
 
 [tool.coverage.report]
 fail_under = 80
+
+[[tool.pyrepnix.probes]]
+id = "cp1252-report"
+command = ["{python}", "-m", "pyrepnix", "check", "release", "--no-color"]
+env = { PYTHONIOENCODING = "cp1252:strict" }

@@ -85,6 +85,9 @@ class TestCounts:
     def executed(self) -> int:
         return self.collected - self.skipped
 
+    def to_dict(self) -> dict[str, int]:
+        return {**asdict(self), "executed": self.executed}
+
     def summary(self) -> str:
         return (
             f"{self.executed} of {self.collected} executed, {self.passed} passed, "
@@ -111,6 +114,28 @@ class HealthResult:
     paths: list[str] | None = None
     commands: list[list[str]] = field(default_factory=list)
     tool_version: str | None = None
+    diagnostic: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def test_evidence(self) -> str:
+        if self.provider in ("pytest", "unittest") and self.status == "warn" and not self.findings:
+            return "incomplete"  # Native discovery reported an empty run.
+        if self.status in ("error", "skipped") or (self.test_counts and self.test_counts.executed == 0):
+            return "incomplete"
+        return "verified" if self.test_counts else "unknown"
+
+    def import_failures(self, only_new: bool) -> list[dict[str, Any]]:
+        groups: dict[tuple[str, str | None], dict[str, Any]] = {}
+        for f in self.visible_findings(only_new):
+            if f.type != "import-failed":
+                continue
+            kind, module = f.metadata["exception"], f.metadata["module"]
+            group = groups.setdefault(
+                (kind, module), {"exception": kind, "module": module, "files": [], "candidatePaths": []}
+            )
+            group["files"].append(f.file)
+            group["candidatePaths"] = sorted(set(group["candidatePaths"]) | set(f.metadata["candidatePaths"]))
+        return list(groups.values())
 
     def visible_findings(self, only_new: bool) -> list[Finding]:
         return [f for f in self.findings if f.baseline_state == "new"] if only_new else self.findings
@@ -133,7 +158,11 @@ class HealthResult:
         }
         if self.category == "tests":
             counts = self.test_counts
-            data["testCounts"] = {**asdict(counts), "executed": counts.executed} if counts else None
+            data["testCounts"] = counts.to_dict() if counts else None
+            data["testEvidence"] = self.test_evidence
+        data.update(self.diagnostic)
+        if self.provider == "isolated-imports":
+            data["importFailures"] = self.import_failures(only_new)
         if self.commands and self.commands != [self.command]:
             data["commands"] = self.commands
         if self.message:

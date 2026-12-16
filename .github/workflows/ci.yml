@@ -57,11 +57,16 @@ jobs:
       - run: python -m pip install -e . pytest ruff mypy coverage
       - run: ruff check . && ruff format --check .
       - run: mypy
+      - run: pyrepnix check tests --probes
       - name: Dogfood (pyrepnix checks itself)
         run: pyrepnix check --details
 
-  windows:
-    runs-on: windows-latest
+  platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -72,6 +77,9 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
-      - run: python -m pip install -e . pytest
-      - name: Test reports, isolated imports and UTF-8 diagnostics
-        run: python -m pytest tests/test_test_evidence.py -q
+      - name: Install dependencies and package
+        run: python -m pip install . pytest
+      - name: Probe the installed CLI on a strict CP1252 pipe
+        run: pyrepnix check tests --probes
+      - name: Test reports, isolated imports, platform probes and CI timing
+        run: python -m pytest tests/test_test_evidence.py tests/test_diagnostics.py tests/test_ci_timing.py -q

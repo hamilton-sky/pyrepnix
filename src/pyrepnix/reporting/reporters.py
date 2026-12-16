@@ -151,6 +151,12 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
             if result.message:
                 for msg_line in result.message.splitlines()[: 20 if details else 4]:
                     lines.append(paint(f"      {msg_line}", "yellow" if result.status != "error" else "red"))
+            if result.provider == "isolated-imports":
+                for group in result.import_failures(only_new):
+                    cause = group["exception"] + (f" ({group['module']})" if group["module"] else "")
+                    lines.append(f"      {cause} in {len(group['files'])} module(s)")
+                    if group["candidatePaths"]:
+                        lines.append("        Candidate search paths: " + ", ".join(group["candidatePaths"]))
             if not details and findings:
                 preview = next((f for f in findings if f.baseline_state != "existing"), findings[0])
                 if preview.baseline_state != "existing" or run.exit_code == 1:
@@ -189,6 +195,8 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
     if run.missing_required:
         missing = len(run.missing_required)
         summary += f", {missing} required check{'s' if missing != 1 else ''} missing"
+    if evidence := run.test_summary():
+        summary += f", {evidence}"
     color = {"healthy": "green", "findings": "yellow", "error": "red"}[run.status]
     lines.append(paint(f"Result: {run.status} — {summary}", "bold", color))
     if not details and (run.new_findings or (run.exit_code == 1 and not only_new)):
@@ -321,6 +329,8 @@ def _cell(value: str) -> str:
 def render_markdown(run: HealthRun, only_new: bool = False) -> str:
     """A compact report that is easy to paste into an issue or hand to an AI assistant."""
     lines = [f"# pyrepnix check: {run.status}", ""]
+    if evidence := run.test_summary():
+        lines.extend([evidence, ""])
     scoped = any(r.scope for r in run.results)
     if scoped:
         lines += ["| Category | Provider | Scope | Status | Findings |", "| --- | --- | --- | --- | --- |"]

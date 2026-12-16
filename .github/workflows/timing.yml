@@ -1,0 +1,35 @@
+name: CI timing
+
+on:
+  workflow_run:
+    workflows: [CI, publish]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  timing:
+    if: github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Always use the default branch. Never check out a PR or read its artifacts.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Summarize the completed workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          PYTHONPATH: src
+        run: |
+          python -m pyrepnix ci-timing --run "$RUN_ID" --compare-previous --output timing.txt
+          echo "### [Run $RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' timing.txt >> "$GITHUB_STEP_SUMMARY"

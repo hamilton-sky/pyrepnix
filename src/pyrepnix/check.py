@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -14,13 +15,14 @@ from typing import Any
 
 from pyrepnix import __version__
 from pyrepnix.config.baseline import read_baseline
-from pyrepnix.config.settings import Config, CustomCheck
+from pyrepnix.config.settings import Config, CustomCheck, Probe
 from pyrepnix.core.categories import CATEGORY_IDS
 from pyrepnix.core.models import Finding, HealthResult, Status, severity_at_least
 from pyrepnix.providers.base import Outcome, Provider, RunInput, detect, install_hint, resolve_command
 from pyrepnix.providers.catalog import PROVIDERS, coverage_with_tests, test_command
-from pyrepnix.providers.imports import ISOLATED_IMPORTS, test_modules
+from pyrepnix.providers.imports import ISOLATED_IMPORTS, directory_error, select_modules, suggestions
 from pyrepnix.providers.normalizers import generic_failure
+from pyrepnix.providers.probes import plan_probe, run_probe
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.repository.provenance import environment, git_state, installed_versions
 from pyrepnix.repository.scopes import scope_of
@@ -90,6 +92,29 @@ class HealthRun:
     def status(self) -> str:
         return "error" if self.exit_code == 2 else "findings" if self.exit_code == 1 else "healthy"
 
+    @property
+    def test_evidence(self) -> str:
+        states = {r.test_evidence for r in self.results if r.category == "tests"}
+        if "incomplete" in states or any(c.split("@")[0] == "tests" for c in self.missing_required):
+            return "incomplete"
+        return "verified" if states == {"verified"} else "unknown"
+
+    @property
+    def test_counts(self) -> dict[str, int] | None:
+        totals: Counter[str] = Counter()
+        for result in self.results:
+            if result.category == "tests" and result.test_counts:
+                totals.update(result.test_counts.to_dict())
+        return dict(totals) if totals else None
+
+    def test_summary(self) -> str:
+        if not any(r.category == "tests" for r in self.results) and self.test_evidence != "incomplete":
+            return ""
+        label = f"test evidence {self.test_evidence}"
+        if counts := self.test_counts:
+            label += f" ({counts['executed']} executed, {counts['skipped']} skipped in reports)"
+        return label
+
     def to_dict(self, only_new: bool = False) -> dict[str, Any]:
         return {
             "schemaVersion": 1,
@@ -107,6 +132,8 @@ class HealthRun:
             "summary": {
                 "durationMs": self.duration_ms,
                 "status": self.status,
+                "testEvidence": self.test_evidence,
+                "testCounts": self.test_counts,
                 "findings": len(self.findings),
                 "newFindings": self.new_findings,
                 "existingFindings": self.existing_findings,
@@ -134,6 +161,8 @@ class Task:
     configured: bool = True
     reason: str = ""
     version: str | None = None
+    probe: Probe | None = None
+    diagnostic: dict[str, Any] = field(default_factory=dict)
     tests: Task | None = None
     """The pytest task whose run this coverage task shares (one suite run, two results)."""
 
@@ -152,12 +181,88 @@ def _changed_paths(provider: Provider, ctx: RepositoryContext, kept: list[str]) 
     return [f"./{p}" if p.startswith("-") else p for p in found]
 
 
+def _import_tasks(ctx: RepositoryContext, config: Config, target: str, preview: bool) -> list[Task]:
+    tasks = []
+    for suite, files in select_modules(ctx, config, target).items():
+        info: dict[str, Any] = {"importSuite": suite.directory, "importCwd": suite.cwd, "importPath": list(suite.paths)}
+        for directory in (suite.cwd, *suite.paths):
+            error = directory_error(ctx.root, directory)
+            if error:
+                break
+        if preview:
+            info["candidatePaths"] = suggestions(ctx, config, suite, files)
+        label = "Isolated imports" if suite.directory == "." else f"Isolated imports ({suite.directory})"
+        tasks.append(
+            Task(
+                ISOLATED_IMPORTS.id,
+                label,
+                ("tests",),
+                ISOLATED_IMPORTS,
+                command=[],
+                paths=files,
+                reason="explicit isolated import check",
+                unavailable=error,
+                diagnostic=info,
+            )
+        )
+    return tasks or [
+        Task(
+            ISOLATED_IMPORTS.id,
+            ISOLATED_IMPORTS.name,
+            ("tests",),
+            ISOLATED_IMPORTS,
+            paths=[],
+            unavailable="No matching test modules to import.",
+            reason="empty import selection",
+        )
+    ]
+
+
+def _probe_tasks(ctx: RepositoryContext, config: Config, selected: str) -> list[Task]:
+    tasks = []
+    for probe in config.probes:
+        if selected and probe.id != selected:
+            continue
+        command, skip, unavailable = plan_probe(probe, ctx)
+        tasks.append(
+            Task(
+                f"probe/{probe.id}",
+                f"Probe {probe.id}",
+                ("tests",),
+                command=command,
+                probe=probe,
+                reason="explicit platform probe",
+                skip=skip,
+                unavailable=unavailable,
+                diagnostic={
+                    "probe": probe.id,
+                    "cwd": probe.cwd,
+                    "platforms": probe.platforms,
+                    "timeoutSeconds": probe.timeout,
+                },
+            )
+        )
+    return tasks or [
+        Task(
+            "probes",
+            "Platform probes",
+            ("tests",),
+            configured=False,
+            unavailable=f"No matching platform probes: {selected or 'none configured'}",
+            reason="empty probe selection",
+        )
+    ]
+
+
 def plan_tasks(
     ctx: RepositoryContext,
     config: Config,
     only: str | Collection[str] | None = None,
     changed: Collection[str] | None = None,
     isolated_imports: str | None = None,
+    probes: str | None = None,
+    *,
+    preview: bool = False,
 ) -> tuple[list[Task], list[str]]:
     """Choose what to run. Returns the tasks and the required categories with no active provider.
 
@@ -166,24 +271,9 @@ def plan_tasks(
     unless a root config file is among them: then everything runs as without it.
     """
     if isolated_imports is not None:
-        selected = [
-            path
-            for path in test_modules(ctx.test_files)
-            if (not isolated_imports or path == isolated_imports)
-            and config.mode("tests", scope_of(path, ctx.scopes)) != "off"
-        ]
-        task = Task(
-            ISOLATED_IMPORTS.id,
-            ISOLATED_IMPORTS.name,
-            ("tests",),
-            ISOLATED_IMPORTS,
-            command=[],
-            paths=selected,
-            reason="explicit isolated import check",
-        )
-        if not selected:
-            task.unavailable = "No matching test modules to import."
-        return [task], []
+        return _import_tasks(ctx, config, isolated_imports, preview), []
+    if probes is not None:
+        return _probe_tasks(ctx, config, probes), []
     expanded = expanded_by(changed)
     narrow = changed is not None and not expanded
     kept: list[str] = []
@@ -356,6 +446,7 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> l
                 configured=task.configured,
                 available=not task.unavailable,
                 reason=task.skip,
+                diagnostic=task.diagnostic,
             )
         ]
     if task.unavailable:
@@ -371,12 +462,16 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> l
                 available=False,
                 reason=task.reason,
                 paths=task.paths,
+                diagnostic=task.diagnostic,
             )
         ]
     task_tmp = Path(tempfile.mkdtemp(dir=tmp))
     tests_outcome: Outcome | None = None
     try:
-        if task.custom is not None:
+        if task.probe is not None:
+            assert task.command
+            outcome = run_probe(task.probe, task.command, ctx.root)
+        elif task.custom is not None:
             outcome = _run_custom(task.custom, ctx, timeout)
         elif task.tests is not None:
             assert task.command is not None
@@ -443,6 +538,7 @@ def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config
         paths=task.paths,
         commands=[c.args for c in outcome.commands],
         tool_version=task.version,
+        diagnostic=task.diagnostic,
     )
 
 
@@ -454,11 +550,12 @@ def run_check(
     changed: Collection[str] | None = None,
     *,
     isolated_imports: str | None = None,
+    probes: str | None = None,
     base: str | None = None,
     provenance: bool = True,
 ) -> HealthRun:
     baseline = read_baseline(ctx.root, config.baseline_path) if use_baseline else None
-    tasks, missing = plan_tasks(ctx, config, only, changed, isolated_imports)
+    tasks, missing = plan_tasks(ctx, config, only, changed, isolated_imports, probes)
     state = git_state(ctx.root) if provenance else {}
     env = environment() if provenance else {}
     if provenance:
@@ -486,6 +583,7 @@ def run_check(
             new += 1
     incomplete = (
         only is not None
+        or probes is not None
         or isolated_imports is not None
         or changed is not None
         or bool(missing)
@@ -530,5 +628,6 @@ def run_check(
             "testReport": config.test_report,
             "minExecuted": config.min_executed if config.test_report else None,
             "isolatedImports": isolated_imports,
+            "probes": probes,
         },
     )

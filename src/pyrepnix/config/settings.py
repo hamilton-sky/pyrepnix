@@ -6,6 +6,7 @@ Configuration is optional and strict: unknown keys fail with a suggestion, like 
 from __future__ import annotations
 
 import difflib
+import re
 import shlex
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -24,6 +25,7 @@ TOP_KEYS = (
     "baseline",
     "policies",
     "custom-checks",
+    "probes",
     "providers",
     "scopes",
     "tests",
@@ -42,6 +44,23 @@ class CustomCheck:
     category: str
     command: list[str]
     severity: str = "error"
+
+
+@dataclass(frozen=True)
+class ImportSuite:
+    directory: str
+    cwd: str
+    paths: tuple[str, ...]
+
+
+@dataclass
+class Probe:
+    id: str
+    command: list[str]
+    platforms: list[str]
+    cwd: str
+    timeout: int
+    env: dict[str, str]
 
 
 @dataclass
@@ -66,6 +85,15 @@ class Config:
     min_executed: int = 1
     import_cwd: str = "."
     import_path: list[str] = field(default_factory=list)
+    suites: dict[str, ImportSuite] = field(default_factory=dict)
+    probes: list[Probe] = field(default_factory=list)
+
+    def suite_for(self, file: str) -> ImportSuite:
+        # First match from the module directory up. No inheritance across suites.
+        for parent in Path(file).parents:
+            if suite := self.suites.get(parent.as_posix()):
+                return suite
+        return ImportSuite(".", self.import_cwd, tuple(self.import_path))
 
     @property
     def tests_timeout_seconds(self) -> int:
@@ -124,6 +152,49 @@ def _parse_modes(raw: Any, where: str) -> dict[str, str]:
     return modes
 
 
+def _directory(value: Any, where: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or "\0" in value
+        or Path(value).anchor
+        or ".." in Path(value).parts
+    ):
+        raise ConfigError(f"{where} needs a repository-relative directory.")
+    return Path(value).as_posix()
+
+
+def _import_settings(data: dict[str, Any], directory: str, where: str) -> ImportSuite:
+    cwd = _directory(data.get("import-cwd", directory), f"{where}.import-cwd")
+    paths = _expect(data.get("import-path", []), list, f"{where}.import-path")
+    return ImportSuite(directory, cwd, tuple(_directory(p, f"{where}.import-path") for p in paths))
+
+
+def _probes(data: dict[str, Any]) -> list[Probe]:
+    probes: list[Probe] = []
+    for i, raw in enumerate(_expect(data.get("probes", []), list, "probes")):
+        where = f"probes[{i}]"
+        _expect(raw, dict, where)
+        _check_keys(raw, ("id", "command", "platforms", "cwd", "timeout-seconds", "env"), where)
+        name = _expect(raw.get("id"), str, f"{where}.id")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) or any(p.id == name for p in probes):
+            raise ConfigError(f"{where} needs a unique alphanumeric id (also allows -, _ and .).")
+        command = _command(raw.get("command"), f"{where}.command")
+        platforms = _expect(raw.get("platforms", ["linux", "windows", "macos"]), list, f"{where}.platforms")
+        if not platforms or any(p not in ("linux", "windows", "macos") for p in platforms):
+            raise ConfigError(f"{where}.platforms must list linux, windows or macos.")
+        timeout = _expect(raw.get("timeout-seconds", 30), int, f"{where}.timeout-seconds")
+        if timeout < 1:
+            raise ConfigError(f"{where}.timeout-seconds must be positive.")
+        env = _expect(raw.get("env", {}), dict, f"{where}.env")
+        for key, value in env.items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or not isinstance(value, str) or "\0" in value:
+                raise ConfigError(f"{where}.env needs environment names and string values.")
+        cwd = _directory(raw.get("cwd", "."), f"{where}.cwd")
+        probes.append(Probe(name, command, platforms, cwd, timeout, env))
+    return probes
+
+
 def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     _expect(data, dict, "[tool.pyrepnix]")
     _check_keys(data, TOP_KEYS, "[tool.pyrepnix]")
@@ -166,7 +237,9 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     _check_keys(providers, ("disable",), "providers")
     config.disabled_providers = list(_expect(providers.get("disable", []), list, "providers.disable"))
     tests = _expect(data.get("tests", {}), dict, "tests")
-    _check_keys(tests, ("command", "timeout-seconds", "report", "min-executed", "import-cwd", "import-path"), "tests")
+    _check_keys(
+        tests, ("command", "timeout-seconds", "report", "min-executed", "import-cwd", "import-path", "suites"), "tests"
+    )
     if "command" in tests:
         config.test_command = _command(tests["command"], "tests.command")
     if "timeout-seconds" in tests:
@@ -182,11 +255,17 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
         config.min_executed = _expect(tests["min-executed"], int, "tests.min-executed")
         if config.test_report is None or config.min_executed < 1:
             raise ConfigError("tests.min-executed requires tests.report and must be at least 1.")
-    config.import_cwd = _expect(tests.get("import-cwd", "."), str, "tests.import-cwd")
-    config.import_path = _expect(tests.get("import-path", []), list, "tests.import-path")
-    for directory in [config.import_cwd, *config.import_path]:
-        if not isinstance(directory, str) or not directory or Path(directory).anchor or ".." in Path(directory).parts:
-            raise ConfigError("tests.import-cwd and tests.import-path need repository-relative directories.")
+    defaults = _import_settings(tests, ".", "tests")
+    config.import_cwd, config.import_path = defaults.cwd, list(defaults.paths)
+    for key, suite in _expect(tests.get("suites", {}), dict, "tests.suites").items():
+        where = f"tests.suites.{key}"
+        directory = _directory(key, where)
+        if directory in config.suites:
+            raise ConfigError(f"Duplicate import suite directory: {directory}")
+        _expect(suite, dict, where)
+        _check_keys(suite, ("import-cwd", "import-path"), where)
+        config.suites[directory] = _import_settings(suite, directory, where)
+    config.probes = _probes(data)
     for index, raw in enumerate(_expect(data.get("custom-checks", []), list, "custom-checks")):
         where = f"custom-checks[{index}]"
         _expect(raw, dict, where)
