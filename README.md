@@ -4,22 +4,43 @@
 
 pyrepnix is a local-first CLI that inventories the checks already protecting a Python repository, shows the useful gaps without duplicating your tooling, and runs every active check as one report with one exit code.
 
-It is a Python port of [**RepNix**](https://github.com/zakaihamilton/repnix) by the RepNix contributors. RepNix does this for JavaScript and TypeScript repositories. pyrepnix brings the same workflow, health categories, report formats, and baseline model to Python projects, written in Python with no runtime dependencies. See [Credits](#credits).
+It is a Python port of [**RepNix**](https://github.com/zakaihamilton/repnix) by the RepNix contributors. RepNix does this for JavaScript and TypeScript repositories. pyrepnix brings the same workflow, health categories, report formats, and baseline model to Python projects. It uses the standard library on Python 3.11+ and adds `tomli` on Python 3.10. See [Credits](#credits).
 
 pyrepnix orchestrates the tools you choose. It does not replace ruff, mypy, pytest, coverage.py, Bandit, pip-audit, or anything else you already run.
 
 ## Get started
 
-Requirements: **Python 3.10+**.
+Install with **Python 3.10+** using `pipx install pyrepnix` or `uv tool install pyrepnix`. From a Python project you trust, try these commands in order.
 
 ```bash
-pipx install pyrepnix        # or: uv tool install pyrepnix / pip install pyrepnix
-pyrepnix audit               # read-only inventory of what the repository already checks
-pyrepnix check               # run every active check
-pyrepnix check --details     # findings, locations, and remediation
+pyrepnix audit          # See which tools the project already uses
+pyrepnix setup --plan   # Preview suggested changes without installing anything
+pyrepnix check          # Run the active tools, including project tests
 ```
 
-Until the first PyPI release, install from GitHub with `pipx install git+https://github.com/hamilton-sky/pyrepnix`.
+Run `pyrepnix` for a quick start or `pyrepnix check --help` for examples. To use the latest code on `main`, install with `pipx install git+https://github.com/hamilton-sky/pyrepnix`.
+
+### Reading a check
+
+The short report shows the first new finding from each tool. For example, a lint check might show this.
+
+```text
+Linting
+  ✘ Ruff                  1 finding 0.1s
+      src/demo.py:4:8  F401: `os` imported but unused
+
+Result: findings — 1 finding
+```
+
+Here `src/demo.py:4:8` means line 4, column 8. Run `pyrepnix check lint --details` for more context. To let the active linters edit the files and re-check them, run `pyrepnix fix lint`. If no checks ran, use `pyrepnix audit --details` to see what is missing.
+
+**Categories and providers** answer different questions. A category is what to check, such as `lint`. A provider is the tool that does the work, such as `ruff`. Run `pyrepnix categories` to list both.
+
+```bash
+pyrepnix setup --plan --select ruff pytest  # Also accepts ruff,pytest
+pyrepnix check lint --changed               # Category goes before --changed
+pyrepnix check tests -C ../another-project
+```
 
 ## The workflow
 
@@ -28,7 +49,7 @@ audit → setup → check → fix
 ```
 
 1. **Audit** the repository without modifying it. pyrepnix reads `pyproject.toml` (PEP 621, PEP 735 dependency groups, Poetry, uv, PDM, Hatch), `requirements*.txt`, `setup.cfg`, `tox.ini`, lock files, pre-commit, Makefile, nox, and GitHub Actions workflows to see which tools are installed, configured, and used.
-2. **Set up** the recommendations that fit. `pyrepnix setup --plan` previews the dev packages, the install command for your environment manager (`uv add --dev …`, `poetry add --group dev …`, and so on) and the empty `[tool.X]` sections it would add. `pyrepnix setup` applies that plan after you confirm.
+2. **Set up** the recommendations that fit. `pyrepnix setup --plan` previews the dev packages, the install command for your environment manager (`uv add --dev …`, `poetry add --group dev …`, and so on) and the `[tool.X]` sections it would add, including mypy's file targets. `pyrepnix setup` applies that plan after you confirm.
 3. **Check** all active providers with one command, in parallel, with timeouts. Then run `pyrepnix fix` to run the auto-fixers of the active providers (such as `ruff --fix`) and re-check.
 
 A tool counts as **active** only when the project has it (declared as a dependency, in the project's virtual environment, or a standalone binary such as gitleaks) **and** it is configured, used in the project's automation, or works with zero configuration. A linter that merely happens to be installed on your machine does not count as coverage.
@@ -50,9 +71,9 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix setup [--yes]` | Show the plan, ask `Apply this plan? [y/N]`, append the sections to `pyproject.toml`, and run the install command. Off a terminal it needs `--yes`. | Yes |
 | `pyrepnix setup --apply-plan <file> [--yes]` | Apply a plan saved with `setup --plan --format json`, only if the repository still matches it. | Yes |
 | `pyrepnix fix [category] [--no-check]` | Run the active providers' auto-fixers, then re-check the fixed categories. | Yes |
-| `pyrepnix categories` | List the health categories. | No |
+| `pyrepnix categories` | List health categories and their provider IDs. | No |
 
-Use `-C <path>` to point at another repository.
+Use `-C <path>` before or after the command to point at another repository. With `--changed`, the next positional argument is a Git revision. Use `pyrepnix check lint --changed origin/main` to include committed changes.
 
 ### Exit codes
 
@@ -164,7 +185,9 @@ Put the category before the flag: write `pyrepnix check lint --changed`, not `py
 
 Review `pyrepnix check --details`, then run `pyrepnix check --write-baseline`. Findings are then classified as new, existing, or resolved, and only new findings fail. Check errors and missing required categories are never hidden by a baseline. Fingerprints ignore message wording, so a reworded finding at the same place still matches.
 
-Baseline writing and pruning require a full check, so they cannot be combined with a category or `--changed`. Partial or incomplete checks do not report a resolved count; JSON reports `resolvedFindings` as `null`.
+Baseline writing and pruning require a full check, so they cannot be combined with a category or `--changed`. Missing required checks and provider errors leave the baseline unchanged. If the configured file already exists, it must be a valid baseline. Partial or incomplete checks with a baseline report `resolvedFindings` as `null` in JSON.
+
+`--only-new` filters the displayed findings in every report format. Summary totals and the exit code still reflect the full check and your configured `fail-on` policy.
 
 ## Using it in CI
 
@@ -184,6 +207,8 @@ pyrepnix itself makes no network calls and installs nothing unless you run `pyre
 ```bash
 uv sync                    # or: pip install -e . pytest ruff mypy coverage
 uv run pytest
+uv run pytest plans/setup-and-fix/acceptance -q
+uv run pytest plans/scopes-and-changed/acceptance -q
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pyrepnix check      # pyrepnix checks itself
