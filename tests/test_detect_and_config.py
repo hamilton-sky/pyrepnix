@@ -113,3 +113,32 @@ def test_cli_rejects_unknown_scope(repo, capsys) -> None:
     assert code == 2
     assert "invalid configuration" in err
     assert "Did you mean 'packages/a'?" in err
+
+
+def test_tests_alone_are_a_python_project(tmp_path) -> None:
+    (tmp_path / "test_example.py").write_text("def test_ok(): pass\n")
+    ctx = detect_repository(tmp_path)
+    assert ctx.is_python and not ctx.source_files and ctx.test_files == ["test_example.py"]
+
+
+@pytest.mark.parametrize(
+    ("text", "field"),
+    [
+        ('[tests]\ncommand = "pytest \'bad"', "tests.command"),
+        ('[[custom-checks]]\nid = "x"\ncategory = "lint"\ncommand = []', "custom-checks[0].command"),
+        ("[policies.coverage]\nlines = true", "policies.coverage.lines"),
+        ("[policies.coverage]\nlines = 101", "policies.coverage.lines"),
+        ("severity-threshold = []", "severity-threshold"),
+    ],
+)
+def test_invalid_input_identifies_the_setting(repo, capsys, text, field) -> None:
+    repo.write("pyrepnix.toml", text)
+    assert main(["check", "-C", str(repo.root)]) == 2
+    assert field in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["check", "fix"])
+def test_broken_project_configuration_stops_before_running_tools(repo, capsys, command) -> None:
+    repo.write("pyproject.toml", "[tool.pyrepnix\n")
+    assert main([command, "-C", str(repo.root)]) == 2
+    assert "pyproject.toml could not be parsed" in capsys.readouterr().err

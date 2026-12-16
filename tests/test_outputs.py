@@ -26,6 +26,27 @@ def test_audit_markdown_and_details(repo, capsys) -> None:
     assert "ruff declared in dependency-groups.dev" in out
 
 
+def test_brief_output_shows_an_actionable_finding(repo, capsys) -> None:
+    repo.tool("ruff", stdout='[{"code":"F401","filename":"example.py","message":"unused import","location":{"row":4}}]')
+    code, out = run(repo, capsys, "check", "lint")
+    assert code == 1 and "example.py:4" in out and "F401: unused import" in out
+    assert "--details" in out
+
+
+@pytest.mark.parametrize("fmt", ["text", "json", "markdown", "sarif", "github"])
+def test_only_new_filters_reviewed_findings_in_every_format(repo, capsys, fmt) -> None:
+    repo.tool("ruff", stdout="[]")
+    old = "FAILED tests/test_demo.py::test_old - reviewed\n"
+    repo.tool("pytest", stdout=old, exit_code=1)
+    assert run(repo, capsys, "check", "--write-baseline")[0] == 0
+    repo.tool("pytest", stdout=old + "FAILED tests/test_demo.py::test_new - regression\n", exit_code=1)
+    code, out = run(repo, capsys, "check", "--only-new", "--format", fmt)
+    assert code == 1 and "test_new" in out and "test_old" not in out
+    if fmt == "json":
+        summary = json.loads(out)["summary"]
+        assert summary["newFindings"] == summary["existingFindings"] == 1
+
+
 def test_markdown_report_and_output_file(repo, capsys) -> None:
     repo.tool("ruff", stdout="[]")
     repo.tool("pytest", stdout="FAILED tests/test_demo.py::test_ok - boom\n", exit_code=1)
@@ -65,6 +86,46 @@ def test_invalid_baseline_reports_error(repo, capsys) -> None:
     assert "Invalid baseline" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("option", ["--write-baseline", "--prune-baseline"])
+def test_incomplete_check_leaves_baseline_intact(repo, capsys, option) -> None:
+    baseline = repo.write(".pyrepnix-baseline.json", '{"schemaVersion":1,"entries":[{"fingerprint":"old"}]}')
+    before = baseline.read_bytes()
+    repo.tool("ruff", stdout="[]")
+    repo.tool("pytest")
+    repo.write("pyrepnix.toml", '[categories]\ntypes = "required"\n')
+    assert main(["-C", str(repo.root), "check", option]) == 2
+    err = capsys.readouterr().err
+    assert "Type safety is required" in err and "Baseline unchanged" in err
+    assert baseline.read_bytes() == before
+
+
+def test_baseline_write_refuses_to_replace_a_non_baseline_file(repo, capsys) -> None:
+    repo.tool("ruff", stdout="[]")
+    repo.tool("pytest")
+    repo.write("pyrepnix.toml", '[baseline]\npath = "pyproject.toml"\n')
+    project = repo.root / "pyproject.toml"
+    before = project.read_bytes()
+    assert main(["-C", str(repo.root), "check", "--write-baseline"]) == 2
+    assert "Invalid baseline" in capsys.readouterr().err
+    assert project.read_bytes() == before
+
+
+def test_failed_baseline_replace_keeps_the_original(repo, capsys, monkeypatch) -> None:
+    baseline = repo.write(".pyrepnix-baseline.json", '{"schemaVersion":1,"entries":[{"fingerprint":"old"}]}')
+    before = baseline.read_bytes()
+    repo.tool("ruff", stdout="[]")
+    repo.tool("pytest")
+
+    def refuse_replace(src, dest):
+        raise OSError("read-only directory")
+
+    monkeypatch.setattr("pyrepnix.repository.files.os.replace", refuse_replace)
+    assert main(["-C", str(repo.root), "check", "--prune-baseline"]) == 2
+    assert "read-only directory" in capsys.readouterr().err
+    assert baseline.read_bytes() == before
+    assert not list(repo.root.glob("*.tmp"))
+
+
 def test_partial_check_does_not_claim_findings_resolved(repo, capsys) -> None:
     repo.tool("ruff", stdout="[]")
     (repo.root / ".pyrepnix-baseline.json").write_text('{"schemaVersion": 1, "entries": [{"fingerprint": "old"}]}')
@@ -82,6 +143,20 @@ def test_coverage_threshold(repo, capsys) -> None:
     assert code == 1
     [result] = json.loads(out)["results"]
     assert result["findings"][0]["message"] == "Line coverage is 85.0%, below the required 90%."
+
+
+@pytest.mark.parametrize("output", ["", "{", "{}", "[null]"])
+def test_ruff_exit_zero_with_unreadable_report_is_a_check_error(repo, capsys, output) -> None:
+    repo.tool("ruff", stdout=output)
+    code, out = run(repo, capsys, "check", "lint", "--format", "json")
+    assert code == 2
+    assert "Ruff output could not be read" in json.loads(out)["results"][0]["message"]
+
+
+def test_missing_deptry_report_on_failure_is_a_check_error(repo, capsys) -> None:
+    repo.tool("deptry", exit_code=1)
+    code, out = run(repo, capsys, "check", "dead-code")
+    assert code == 2 and "no usable report" in out
 
 
 def test_category_off_skips_provider(repo, capsys) -> None:
@@ -145,9 +220,11 @@ def test_scoped_sarif_github_markdown(repo) -> None:
     [item] = json.loads(render_sarif(run_))["runs"][0]["results"]
     assert item["properties"] == {"scope": "pkg/a"}
     github = render_github(run_).splitlines()
+    assert any("Tests is required in pkg/b" in line for line in github)
     assert any("title=ruff (lint%2C pkg/a)" in line for line in github)
     assert any("title=pytest (tests%2C pkg/b)" in line for line in github)
     md = render_markdown(run_)
+    assert "Tests is required in pkg/b" in md
     assert "| Category | Provider | Scope | Status | Findings |" in md
     assert "| Linting | Ruff | pkg/a | fail | 1 |" in md and "| Type safety | Mypy |  | pass | 0 |" in md
     assert "`a.py:3` (pkg/a) bad thing" in md

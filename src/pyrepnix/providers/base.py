@@ -95,6 +95,10 @@ class Provider:
     def categories(self) -> tuple[str, ...]:
         return (self.category, *self.extra_categories)
 
+    @property
+    def builtin(self) -> bool:
+        return self.binary is None and not self.packages
+
 
 def provider_applies(provider: Provider, ctx: RepositoryContext, config: Config) -> bool:
     if provider.applies_by_config is not None and provider.applies_by_config(config):
@@ -154,10 +158,9 @@ def detect(provider: Provider, ctx: RepositoryContext, config: Config) -> Detect
     counts = bool(binary_path) and (in_project_env or provider.binary_only or used or bool(config_files))
     if counts and not declared:
         evidence.append(f"{provider.binary} found at {binary_path}")
-    builtin = provider.binary is None and not provider.packages
-    if builtin:
+    if provider.builtin:
         evidence.append("built into pyrepnix")
-    installed = bool(declared or counts or builtin)
+    installed = bool(declared or counts or provider.builtin)
 
     configured = bool(config_files)
     if provider.configured_check is not None and provider.configured_check(ctx, config):

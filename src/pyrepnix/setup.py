@@ -6,20 +6,19 @@ import copy
 import hashlib
 import json
 import os
-import shutil
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from pyrepnix.audit import run_audit
-from pyrepnix.config.settings import Config
+from pyrepnix.config.settings import Config, suggest
 from pyrepnix.providers.base import Provider, detect
 from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID
 from pyrepnix.providers.targets import source_targets
 from pyrepnix.repository.detect import RepositoryContext
+from pyrepnix.repository.files import write_atomic
 from pyrepnix.repository.toml import TOMLDecodeError, loads_toml
 from pyrepnix.runners.command import run_command
 
@@ -174,7 +173,8 @@ def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None)
         unknown = [i for i in select if i not in PROVIDERS_BY_ID]
         if unknown:
             valid = ", ".join(sorted(p.id for p in PROVIDERS))
-            raise SetupError(f"unknown provider id(s): {', '.join(unknown)}. Valid ids: {valid}")
+            hint = suggest(unknown[0], PROVIDERS_BY_ID)
+            raise SetupError(f"unknown provider id(s): {', '.join(unknown)}.{hint} Valid ids: {valid}")
         ids = list(select)
     ids = list(dict.fromkeys(ids))
 
@@ -245,7 +245,7 @@ def load_saved_plan(ctx: RepositoryContext, config: Config, path: Path) -> Setup
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise SetupError(f"cannot read the saved plan {path}: {error}") from error
     if not isinstance(data, dict) or data.get("kind") != "pyrepnix-setup-plan":
         raise SetupError(f"{path} is not a pyrepnix setup plan.")
@@ -314,31 +314,6 @@ def _appended_text(old_text: str, old: dict[str, Any], sections: list[PlannedSec
     return new_text, None
 
 
-def _write_atomic(path: Path, old_bytes: bytes, new_bytes: bytes) -> str | None:
-    """Replace `path` through a temporary file in the same folder; None on success, else the reason."""
-    handle, temp_name = tempfile.mkstemp(prefix=".pyproject.toml.", suffix=".tmp", dir=path.parent)
-    temp = Path(temp_name)
-    try:
-        with os.fdopen(handle, "wb") as out:
-            out.write(new_bytes)
-            out.flush()
-            os.fsync(out.fileno())
-        if path.exists():
-            shutil.copymode(path, temp)
-        else:
-            umask = os.umask(0)
-            os.umask(umask)
-            temp.chmod(0o666 & ~umask)
-        if (path.read_bytes() if path.exists() else b"") != old_bytes:
-            return "pyproject.toml changed while setup was running; nothing was written."
-        os.replace(temp, path)
-    except OSError as error:
-        return f"could not write pyproject.toml: {error}"
-    finally:
-        temp.unlink(missing_ok=True)
-    return None
-
-
 def apply_plan(
     ctx: RepositoryContext,
     config: Config,
@@ -357,7 +332,7 @@ def apply_plan(
         )
         return _refuse(f"the plan has conflicts, nothing was changed: {reasons}")
     if plan.nothing_to_add:
-        print("Nothing left to add.")
+        print(render(plan) if plan.manual else "Nothing left to add.")
         return 0
     install = None
     if plan.install_argv:
@@ -369,14 +344,14 @@ def apply_plan(
             return _refuse(f"cannot find `{plan.install_argv[0]}` in {where}, nothing was changed.")
 
     path = ctx.root / "pyproject.toml"
-    old_bytes = b""
+    old_bytes: bytes | None = None
     new_bytes = b""
     if plan.sections:
         if path.is_symlink():
             return _refuse("pyproject.toml is a symlink; refusing to rewrite it, nothing was changed.")
         try:
-            old_bytes = path.read_bytes() if path.exists() else b""
-            old_text = old_bytes.decode("utf-8")
+            old_bytes = path.read_bytes() if path.exists() else None
+            old_text = (old_bytes or b"").decode("utf-8")
             old = loads_toml(old_text)
         except (OSError, UnicodeDecodeError, TOMLDecodeError) as error:
             return _refuse(f"cannot read pyproject.toml, nothing was changed: {error}")
@@ -400,7 +375,7 @@ def apply_plan(
             return 1
 
     if plan.sections:
-        problem = _write_atomic(path, old_bytes, new_bytes)
+        problem = write_atomic(path, old_bytes, new_bytes)
         if problem:
             return _refuse(problem)
         print("Added to pyproject.toml: " + ", ".join(f"[{s.table}]" for s in plan.sections))

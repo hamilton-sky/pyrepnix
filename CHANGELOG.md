@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3 (2026-12-16)
+
+- Add a quick start, category and provider suggestions, flexible placement of `-C` and `--no-color`, and space-separated provider IDs for `setup --select`.
+- Show a sample finding per tool, include the settings in setup previews, and apply `--only-new` to every report format.
+- Preserve baselines after incomplete checks and failed writes. Refuse to replace unrelated files.
+- Report unreadable tool output and coverage.py threshold failures. Respect category filters for Pylint and required tests in workspaces.
+- Recommend pytest when no test runner is configured, recognize test-only projects and classify Python files in a single pass.
+- Run both acceptance suites in CI.
+
 ## 0.2.2 (2026-12-15)
 
 - Prevent category-specific checks from overwriting or pruning unrelated baseline findings.

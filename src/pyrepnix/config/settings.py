@@ -6,6 +6,7 @@ Configuration is optional and strict: unknown keys fail with a suggestion, like 
 from __future__ import annotations
 
 import difflib
+import shlex
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,7 +76,7 @@ class Config:
         return self.category_modes.get(category, "optional")
 
 
-def _suggest(value: str, options: tuple[str, ...] | list[str]) -> str:
+def suggest(value: str, options: Collection[str]) -> str:
     close = difflib.get_close_matches(value, list(options), n=1)
     return f" Did you mean '{close[0]}'?" if close else ""
 
@@ -83,7 +84,7 @@ def _suggest(value: str, options: tuple[str, ...] | list[str]) -> str:
 def _check_keys(data: dict[str, Any], allowed: tuple[str, ...], where: str) -> None:
     for key in data:
         if key not in allowed:
-            raise ConfigError(f"Unknown key '{key}' in {where}.{_suggest(key, allowed)}")
+            raise ConfigError(f"Unknown key '{key}' in {where}.{suggest(key, allowed)}")
 
 
 def _expect(value: Any, kind: type | tuple[type, ...], where: str) -> Any:
@@ -92,11 +93,26 @@ def _expect(value: Any, kind: type | tuple[type, ...], where: str) -> Any:
     return value
 
 
+def _command(value: Any, where: str) -> list[str]:
+    if isinstance(value, str):
+        try:
+            value = shlex.split(value)
+        except ValueError as error:
+            raise ConfigError(f"{where} could not be parsed: {error}") from error
+    if not isinstance(value, list) or not all(isinstance(part, str) for part in value):
+        raise ConfigError(f"{where} must be a command string or a list of strings.")
+    if not value or not value[0].strip():
+        raise ConfigError(f"{where} must not be empty.")
+    return value
+
+
 def _parse_modes(raw: Any, where: str) -> dict[str, str]:
     modes: dict[str, str] = {}
     for category, value in _expect(raw, dict, where).items():
         if category not in CATEGORY_IDS:
-            raise ConfigError(f"Unknown category '{category}'.{_suggest(category, CATEGORY_IDS)}")
+            raise ConfigError(f"Unknown category '{category}'.{suggest(category, CATEGORY_IDS)}")
+        if isinstance(value, dict):
+            _check_keys(value, ("mode",), f"{where}.{category}")
         mode = value.get("mode") if isinstance(value, dict) else value
         if mode not in MODES:
             raise ConfigError(f"Category '{category}' mode must be one of {', '.join(MODES)}.")
@@ -115,7 +131,7 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
         _check_keys(table, ("categories",), f"[tool.pyrepnix.{where}]")
         config.scope_modes[scope] = _parse_modes(table.get("categories", {}), f"{where}.categories")
     threshold = data.get("severity-threshold", "warning")
-    if threshold not in SEVERITY_ORDER:
+    if not isinstance(threshold, str) or threshold not in SEVERITY_ORDER:
         raise ConfigError("severity-threshold must be info, warning, or error.")
     config.severity_threshold = threshold
     execution = _expect(data.get("execution", {}), dict, "execution")
@@ -138,22 +154,17 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     coverage = _expect(policies.get("coverage", {}), dict, "policies.coverage")
     _check_keys(coverage, ("lines",), "policies.coverage")
     if "lines" in coverage:
-        config.coverage_min = float(_expect(coverage["lines"], (int, float), "policies.coverage.lines"))
+        minimum = coverage["lines"]
+        if type(minimum) not in (int, float) or not 0 <= minimum <= 100:
+            raise ConfigError("policies.coverage.lines must be a number between 0 and 100.")
+        config.coverage_min = float(minimum)
     providers = _expect(data.get("providers", {}), dict, "providers")
     _check_keys(providers, ("disable",), "providers")
     config.disabled_providers = list(_expect(providers.get("disable", []), list, "providers.disable"))
     tests = _expect(data.get("tests", {}), dict, "tests")
     _check_keys(tests, ("command", "timeout-seconds"), "tests")
     if "command" in tests:
-        command = tests["command"]
-        if isinstance(command, str):
-            import shlex
-
-            command = shlex.split(command)
-        command = [str(part) for part in _expect(command, list, "tests.command")]
-        if not command:
-            raise ConfigError("tests.command must not be empty.")
-        config.test_command = command
+        config.test_command = _command(tests["command"], "tests.command")
     if "timeout-seconds" in tests:
         config.tests_timeout_override = max(1, _expect(tests["timeout-seconds"], int, "tests.timeout-seconds"))
     for index, raw in enumerate(_expect(data.get("custom-checks", []), list, "custom-checks")):
@@ -163,24 +174,18 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
         for key in ("id", "category", "command"):
             if key not in raw:
                 raise ConfigError(f"{where} needs '{key}'.")
-        if raw["category"] not in CATEGORY_IDS:
-            raise ConfigError(
-                f"{where} has unknown category '{raw['category']}'.{_suggest(raw['category'], CATEGORY_IDS)}"
-            )
-        command = raw["command"]
-        if isinstance(command, str):
-            import shlex
-
-            command = shlex.split(command)
+        category = _expect(raw["category"], str, f"{where}.category")
+        if category not in CATEGORY_IDS:
+            raise ConfigError(f"{where} has unknown category '{category}'.{suggest(category, CATEGORY_IDS)}")
         severity = raw.get("severity", "error")
-        if severity not in SEVERITY_ORDER:
+        if not isinstance(severity, str) or severity not in SEVERITY_ORDER:
             raise ConfigError(f"{where}.severity must be info, warning, or error.")
         config.custom_checks.append(
             CustomCheck(
                 id=str(raw["id"]),
                 name=str(raw.get("name", raw["id"])),
-                category=raw["category"],
-                command=[str(part) for part in _expect(command, list, f"{where}.command")],
+                category=category,
+                command=_command(raw["command"], f"{where}.command"),
                 severity=severity,
             )
         )
@@ -192,7 +197,7 @@ def load_config(root: Path, pyproject: dict[str, Any], scopes: Collection[str] |
     if scopes is not None:
         for path in config.scope_modes:
             if path not in scopes:
-                raise ConfigError(f"Unknown scope '{path}'.{_suggest(path, list(scopes))}")
+                raise ConfigError(f"Unknown scope '{path}'.{suggest(path, scopes)}")
     return config
 
 
@@ -201,7 +206,7 @@ def _load_config(root: Path, pyproject: dict[str, Any]) -> Config:
     if standalone.is_file():
         try:
             return parse_config(load_toml(standalone), "pyrepnix.toml")
-        except TOMLDecodeError as error:
+        except (TOMLDecodeError, UnicodeDecodeError, OSError) as error:
             raise ConfigError(f"pyrepnix.toml could not be parsed: {error}") from error
     section = pyproject.get("tool", {}).get("pyrepnix") if isinstance(pyproject.get("tool"), dict) else None
     if section is None:

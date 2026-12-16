@@ -154,7 +154,9 @@ def test_unittest_stays_out_of_the_way_of_pytest(repo, capsys) -> None:
 # --- pytest and coverage share one run ----------------------------------------------------------
 
 
-def _logging_tool(repo, name: str, log, stdout: str, exit_code: int = 0, report: str | None = None) -> None:
+def _logging_tool(
+    repo, name: str, log, stdout: str, exit_code: int = 0, report: str | None = None, report_exit: int = 0
+) -> None:
     script = repo.root / ".venv" / "bin" / name
     script.write_text(
         f"#!{sys.executable}\n"
@@ -162,10 +164,19 @@ def _logging_tool(repo, name: str, log, stdout: str, exit_code: int = 0, report:
         f"open({str(log)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
         f"out = {report!r} if sys.argv[1:2] == ['report'] and {report!r} is not None else {stdout!r}\n"
         "sys.stdout.write(out)\n"
-        f"sys.exit(0 if sys.argv[1:2] == ['report'] else {exit_code})\n",
+        f"sys.exit({report_exit} if sys.argv[1:2] == ['report'] else {exit_code})\n",
         encoding="utf-8",
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def test_coverage_honors_native_threshold_outside_pyproject(repo, capsys) -> None:
+    repo.write("setup.cfg", "[coverage:report]\nfail_under = 95\n")
+    _logging_tool(repo, "coverage", repo.root / "calls.log", "", report="75\n", report_exit=2)
+    code, out = run(repo, capsys, "check", "coverage", "--format", "json")
+    assert code == 1
+    [finding] = json.loads(out)["results"][0]["findings"]
+    assert finding["rule_id"] == "coverage/threshold" and "75.0%" in finding["message"]
 
 
 def test_pytest_and_coverage_run_the_suite_once(repo, capsys) -> None:
