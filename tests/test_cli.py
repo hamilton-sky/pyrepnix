@@ -158,3 +158,13 @@ def test_invalid_config_exits_2(repo, capsys) -> None:
     with (repo.root / "pyproject.toml").open("a") as fh:
         fh.write("\n[tool.pyrepnix]\nunknown = 1\n")
     assert main(["-C", str(repo.root), "check"]) == 2
+
+
+def test_pytest_report_option_is_preserved(repo, capsys, monkeypatch):
+    repo.tool("pytest")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--junitxml=project.xml")
+    code, out = run(repo, capsys, "check", "tests", "--format", "json")
+    assert code == 0
+    (result,) = json.loads(out)["results"]
+    assert "commands" not in result and result["testCounts"] is None
+    assert not any(arg.startswith("--junitxml") for arg in result["command"])

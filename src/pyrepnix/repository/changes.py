@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pyrepnix.runners.command import CommandResult, run_command
+from pyrepnix.runners.command import MAX_OUTPUT, CommandResult, run_command
 
 
 class ChangedFilesError(Exception):
@@ -26,6 +26,8 @@ def _collect(root: Path, timeout: float, *args: str) -> set[str]:
         raise ChangedFilesError(f"git {args[0]} timed out after {timeout:g}s")
     if result.spawn_error is not None or result.exit_code != 0:
         raise ChangedFilesError(f"git {' '.join(args)} failed: {result.spawn_error or _tail(result)}")
+    if len(result.stdout) >= MAX_OUTPUT or "\ufffd" in result.stdout:
+        raise ChangedFilesError("git file list is too long or could not be decoded safely")
     return {Path(part).as_posix() for part in result.stdout.split("\0") if part}
 
 

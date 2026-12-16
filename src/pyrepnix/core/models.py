@@ -67,6 +67,31 @@ class Finding:
         return {k: v for k, v in asdict(self).items() if v not in (None, {}, "")}
 
 
+@dataclass(frozen=True)
+class TestCounts:
+    collected: int
+    passed: int
+    failed: int
+    errored: int
+    skipped: int
+
+    def __post_init__(self) -> None:
+        if any(type(n) is not int or n < 0 for n in asdict(self).values()):
+            raise ValueError("test counts must be non-negative integers")
+        if self.collected != self.passed + self.failed + self.errored + self.skipped:
+            raise ValueError("test counts do not add up to collected")
+
+    @property
+    def executed(self) -> int:
+        return self.collected - self.skipped
+
+    def summary(self) -> str:
+        return (
+            f"{self.executed} of {self.collected} executed, {self.passed} passed, "
+            f"{self.failed} failed, {self.errored} errored, {self.skipped} skipped"
+        )
+
+
 @dataclass
 class HealthResult:
     provider: str
@@ -78,6 +103,14 @@ class HealthResult:
     message: str | None = None
     command: list[str] | None = None
     scope: str | None = None
+    test_counts: TestCounts | None = None
+    configured: bool = False
+    available: bool = True
+    executed: bool = False
+    reason: str = ""
+    paths: list[str] | None = None
+    commands: list[list[str]] = field(default_factory=list)
+    tool_version: str | None = None
 
     def visible_findings(self, only_new: bool) -> list[Finding]:
         return [f for f in self.findings if f.baseline_state == "new"] if only_new else self.findings
@@ -89,8 +122,20 @@ class HealthResult:
             "category": self.category,
             "status": self.status,
             "durationMs": self.duration_ms,
+            "configured": self.configured,
+            "available": self.available,
+            "executed": self.executed,
+            "incomplete": self.status == "error",
+            "reason": self.reason,
+            "paths": self.paths,
+            "toolVersion": self.tool_version,
             "findings": [f.to_dict() for f in self.visible_findings(only_new)],
         }
+        if self.category == "tests":
+            counts = self.test_counts
+            data["testCounts"] = {**asdict(counts), "executed": counts.executed} if counts else None
+        if self.commands and self.commands != [self.command]:
+            data["commands"] = self.commands
         if self.message:
             data["message"] = self.message
         if self.command:

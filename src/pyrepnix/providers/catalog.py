@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
 import shlex
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -14,6 +17,7 @@ from pyrepnix.config.settings import Config
 from pyrepnix.core.models import Finding
 from pyrepnix.providers import normalizers as n
 from pyrepnix.providers.base import Outcome, Provider, RunInput, usage_text
+from pyrepnix.providers.reports import read_counts, report_stamp
 from pyrepnix.providers.targets import all_targets, ruff_targets, source_targets
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.runners.command import CommandResult, run_command
@@ -118,6 +122,18 @@ RUFF_FORMAT_PATTERNS = (
 PYTEST_ARGS = ["-q", "-rfE", "--no-header", "-p", "no:cacheprovider", "--color=no"]
 
 
+def _junit_args(inp: RunInput) -> list[str]:
+    # Respect projects that already write a report or disable pytest's JUnit plugin.
+    if "junit" in os.getenv("PYTEST_ADDOPTS", ""):
+        return []
+    for directory in {inp.ctx.root, inp.cwd}:
+        for name in ("pytest.ini", ".pytest.ini", "setup.cfg", "tox.ini", "pyproject.toml", "pytest.toml"):
+            with contextlib.suppress(OSError):
+                if "junit" in (directory / name).read_text(encoding="utf-8", errors="replace"):
+                    return []
+    return [f"--junitxml={inp.tmp / 'pytest.xml'}"]
+
+
 def _pytest(inp: RunInput) -> Outcome:
     ignores = []
     if inp.scope is not None:
@@ -127,14 +143,23 @@ def _pytest(inp: RunInput) -> Outcome:
             for s in inp.ctx.scopes
             if s.path != inp.scope and s.path.startswith(base) and s.path != "."
         ]
-    outcome = _pytest_outcome(_exec(inp, [*PYTEST_ARGS, *ignores]), inp.cwd)
+    result = _exec(inp, [*PYTEST_ARGS, *ignores, *_junit_args(inp)])
+    outcome = _pytest_outcome(result, inp.cwd, inp.tmp / "pytest.xml")
     for finding in outcome.findings:
         if inp.scope not in (None, ".") and finding.file and inp.ctx.has_file(f"{inp.scope}/{finding.file}"):
             finding.file = f"{inp.scope}/{finding.file}"
     return outcome
 
 
-def _pytest_outcome(result: CommandResult, root: Path) -> Outcome:
+def _pytest_outcome(result: CommandResult, root: Path, report: Path) -> Outcome:
+    outcome = _pytest_status(result, root)
+    # Preserve pytest's native status if a plugin suppresses or changes the optional report.
+    with contextlib.suppress(OSError, ValueError, RecursionError):
+        outcome.test_counts = read_counts(report)
+    return outcome
+
+
+def _pytest_status(result: CommandResult, root: Path) -> Outcome:
     error = _failed_to_run(result, "pytest", TESTS_TIMEOUT_KEY)
     if error:
         return Outcome(error=error, commands=[result])
@@ -152,9 +177,12 @@ def _pytest_outcome(result: CommandResult, root: Path) -> Outcome:
     return Outcome(error=f"pytest exited with code {result.exit_code}.\n{result.output[-2000:]}", commands=[result])
 
 
-def _coverage_run(inp: RunInput) -> tuple[CommandResult, dict[str, str]]:
+def _coverage_run(inp: RunInput, *, with_tests: bool = False) -> tuple[CommandResult, dict[str, str]]:
     env = {"COVERAGE_FILE": str(inp.tmp / ".coverage")}
-    run = run_command([*inp.command, "run", "-m", "pytest", *PYTEST_ARGS], inp.ctx.root, inp.timeout, env)
+    args = [*inp.command, "run", "-m", "pytest", *PYTEST_ARGS]
+    if with_tests:
+        args.extend(_junit_args(inp))
+    run = run_command(args, inp.ctx.root, inp.timeout, env)
     return run, env
 
 
@@ -168,8 +196,8 @@ def coverage_with_tests(inp: RunInput) -> tuple[Outcome, Outcome]:
 
     pytest and coverage.py would otherwise each run the whole suite, doubling `check` on a slow one.
     """
-    run, env = _coverage_run(inp)
-    tests = _pytest_outcome(run, inp.ctx.root)
+    run, env = _coverage_run(inp, with_tests=True)
+    tests = _pytest_outcome(run, inp.ctx.root, inp.tmp / "pytest.xml")
     if tests.error and run.spawn_error:
         tests.error = tests.error.replace("pytest could not start", "coverage could not start")
     return tests, _coverage_report(inp, run, env)
@@ -345,6 +373,12 @@ def _test_command(inp: RunInput) -> Outcome:
     argv = test_command(inp.ctx, inp.config)
     if argv is None:
         return Outcome(error="No test command: set [tool.pyrepnix.tests] command.")
+    report = inp.ctx.root / inp.config.test_report if inp.config.test_report else None
+    try:
+        before = report_stamp(inp.ctx.root, report) if report else None
+    except (OSError, ValueError, RuntimeError) as error:
+        return Outcome(error=f"Invalid test report path {report}: {error}")
+    started = time.time_ns()
     result = run_command(argv, inp.ctx.root, inp.timeout)
     label = " ".join(argv)
     if result.spawn_error:
@@ -355,11 +389,36 @@ def _test_command(inp: RunInput) -> Outcome:
             error=f"`{label}` timed out after {seconds}s. Raise {TESTS_TIMEOUT_KEY} if this is expected.",
             commands=[result],
         )
-    if result.exit_code == 0:
-        return Outcome(commands=[result])
-    findings = n.generic_failure("test-command", "tests", result.output, f"`{label}` failed (exit {result.exit_code}).")
-    findings[0].metadata["command"] = label
-    return Outcome(findings=findings, commands=[result])
+    outcome = Outcome(commands=[result])
+    if result.exit_code != 0:
+        outcome.findings = n.generic_failure(
+            "test-command", "tests", result.output, f"`{label}` failed (exit {result.exit_code})."
+        )
+        outcome.findings[0].metadata["command"] = label
+    if report is None:
+        if result.exit_code == 0:
+            outcome.message = "command passed, test count unknown"
+        return outcome
+
+    try:
+        after = report_stamp(inp.ctx.root, report)
+        if after is None:
+            raise ValueError("missing report")
+        # Allow coarse filesystem timestamp resolution, but never reuse an unchanged file.
+        if after == before or after[2] < started - 1_000_000_000:
+            raise ValueError("stale report")
+        counts = read_counts(report)
+        if report_stamp(inp.ctx.root, report) != after:
+            raise ValueError("report changed while reading")
+    except (OSError, ValueError, RuntimeError) as error:
+        outcome.error = f"Incomplete test run ({inp.config.test_report}): {error}."
+        return outcome
+    outcome.test_counts = counts
+    if counts.executed < inp.config.min_executed:
+        outcome.error = f"Incomplete test run: executed {counts.executed}, required at least {inp.config.min_executed}."
+    if (counts.failed or counts.errored) and not outcome.findings:
+        outcome.findings = n.generic_failure("test-command", "tests", "", f"Test report: {counts.summary()}.")
+    return outcome
 
 
 def _pip_licenses(inp: RunInput) -> Outcome:
@@ -766,9 +825,9 @@ PROVIDERS: tuple[Provider, ...] = (
         description="Runs the project's own test command ([tool.pyrepnix.tests] command, or tests/run.sh).",
         docs="https://github.com/hamilton-sky/pyrepnix#configuration",
         run=_test_command,
-        configured_check=lambda ctx, cfg: test_command(ctx, cfg) is not None,
+        configured_check=lambda ctx, cfg: test_command(ctx, cfg) is not None or bool(cfg.test_report),
         applies=lambda ctx: test_script(ctx) is not None,
-        applies_by_config=lambda cfg: bool(cfg.test_command),
+        applies_by_config=lambda cfg: bool(cfg.test_command or cfg.test_report),
     ),
     # coverage
     Provider(

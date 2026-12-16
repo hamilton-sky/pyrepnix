@@ -138,7 +138,7 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
             findings = result.visible_findings(only_new)
             count = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}" if findings else result.status
             if result.status == "error":
-                count = "could not run"
+                count = "incomplete" if result.executed else "could not run"
             elif result.findings and all(f.baseline_state == "existing" for f in result.findings):
                 if run.exit_code == 0:
                     mark, color = "·", "dim"
@@ -146,6 +146,8 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
             timing = paint(f" {result.duration_ms / 1000:.1f}s", "dim") if result.duration_ms else ""
             name = f"{result.name} [{result.scope}]" if result.scope else result.name
             lines.append(f"  {paint(mark, color)} {name:<21} {count}{timing}")
+            if result.test_counts:
+                lines.append(f"      {result.test_counts.summary()}")
             if result.message:
                 for msg_line in result.message.splitlines()[: 20 if details else 4]:
                     lines.append(paint(f"      {msg_line}", "yellow" if result.status != "error" else "red"))
@@ -154,7 +156,7 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
                 if preview.baseline_state != "existing" or run.exit_code == 1:
                     loc = _location(preview)
                     message = (preview.message.splitlines() or [""])[0]
-                    if len(message) > 120:
+                    if len(message) > 120 and result.provider != "isolated-imports":
                         message = message[:119] + "…"
                     lines.append(f"      {loc + '  ' if loc else ''}{message}")
             if details:
@@ -332,11 +334,13 @@ def render_markdown(run: HealthRun, only_new: bool = False) -> str:
         lines.append(f"\n**Missing required check** — {_cell(message)}")
     for r in run.results:
         findings = r.visible_findings(only_new)
-        if not findings and r.status != "error":
+        if not findings and not r.message and not r.test_counts and r.status != "error":
             continue
         lines += ["", f"## {r.name} ({category_label(r.category)})", ""]
-        if r.status == "error":
-            lines.append(f"Check error: {_cell(r.message or '')}")
+        if r.test_counts:
+            lines.append(r.test_counts.summary())
+        if r.message:
+            lines.append(("Check error: " if r.status == "error" else "") + _cell(r.message))
         for f in findings[:200]:
             loc = _location(f)
             tag = f" ({f.scope})" if f.scope else ""

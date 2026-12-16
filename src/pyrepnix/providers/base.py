@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pyrepnix.config.settings import Config
-from pyrepnix.core.models import Detection, Finding, Priority
+from pyrepnix.core.models import Detection, Finding, Priority, TestCounts
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.runners.command import CommandResult
 
@@ -52,6 +52,8 @@ class Outcome:
     error: str | None = None
     warning: str | None = None
     commands: list[CommandResult] = field(default_factory=list)
+    test_counts: TestCounts | None = None
+    message: str | None = None
 
 
 Runner = Callable[[RunInput], Outcome]

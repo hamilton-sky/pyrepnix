@@ -62,6 +62,8 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix check` | Run all active health checks and get a short result. | No |
 | `pyrepnix check <category>` | Run one category, such as `dead-code` or `security`. | No |
 | `pyrepnix check [category] --changed [BASE]` | Check only what changed in git (and since `BASE`). See [Monorepos and workspaces](#monorepos-and-workspaces). | No |
+| `pyrepnix check --plan [--history FILE]` | Preview selected providers, scope, reasons and previous durations. | No |
+| `pyrepnix check tests --isolated-imports [FILE]` | Import test modules independently without running the suite. | Runs project code |
 | `pyrepnix check --details` | Show findings, locations, remediation, and baseline state. | No |
 | `pyrepnix check --format json\|sarif\|github\|markdown` | Machine-readable output, SARIF 2.1.0 for code scanning, GitHub annotations, or AI-ready Markdown. | No |
 | `pyrepnix check --only-new --output <file>` | Show only findings that are not in the baseline, written to a file. | Optional file |
@@ -150,6 +152,62 @@ severity = "error"
 ```
 
 **Tests.** pyrepnix runs pytest when the project uses it, otherwise `python -m unittest discover`. A runner script at a conventional path (`tests/run.sh`, `tests/run_tests.sh`, `scripts/test.sh`, `scripts/run_tests.sh`, `run_tests.sh`, `test.sh`, ...) replaces unittest discovery, and `[tool.pyrepnix.tests] command` replaces both pytest and unittest. A non-zero exit is one finding with the end of the output.
+
+### Verify a custom test run
+
+By default, a successful custom command reports `command passed, test count unknown`. To require evidence, have the runner write a fresh report on every invocation. For example, this configuration runs pytest through a project command.
+
+```toml
+[tool.pyrepnix.tests]
+command = ["python", "-m", "pytest", "--junitxml=results.xml"]
+report = "results.xml"
+min-executed = 1
+```
+
+The report path is relative to the repository root. Use a dedicated file for each concurrent run and ignore generated files in Git. A runner script at a conventional path can also supply the report. Configuring `report` enables verification with a default minimum of one. Set a higher positive integer to protect against accidentally selecting a small subset.
+
+- A UTF-8 `.xml` file uses JUnit suites and test cases. Nested suites count each case once.
+- A UTF-8 `.json` file supplies five nonnegative integer counts, for example `{"collected":12,"passed":10,"failed":0,"errored":0,"skipped":2}`. The four outcomes must add up to `collected`.
+- Execution count equals collected minus skipped. Missing, unchanged, stale, malformed or oversized reports (over 32 MiB), all-skipped runs and counts below the minimum give exit 2. Incomplete checks cannot update a baseline. Pyrepnix compares file identity, size and modification time before and after the command. It trusts the runner to write honest results.
+- A nonzero command exit or failures or errors in a valid report produce findings, even if the other signal looks successful. Pyrepnix never estimates counts from console output.
+
+### Find test modules that depend on import order
+
+```bash
+pyrepnix check tests --isolated-imports --plan
+pyrepnix check tests --isolated-imports
+pyrepnix check tests --isolated-imports=tests/test_checkpoint.py
+```
+
+The check imports each detected `test*.py` or `*_test.py` test module in its own Python process. It skips the normal suite and prints a one-file command for each failure in the detailed report. Run the command from the project root. Importing executes project code, so use a trusted checkout. Neither audit nor preview imports modules. This diagnostic cannot check test bodies or reproduce every platform difference.
+
+Python runs in isolated mode with UTF-8 enabled. The search path starts with the configured directories followed by the working directory. Both settings are relative to the repository root. The defaults are an empty list and `.`. For a runner that starts in `tests` and exposes `src`, use these settings.
+
+```toml
+[tool.pyrepnix.tests]
+import-cwd = "tests"
+import-path = ["src"]
+```
+
+### Preview check scope and duration
+
+```bash
+pyrepnix check lint --changed --plan
+pyrepnix check --format json --output ../previous.json
+pyrepnix check --changed --plan --history ../previous.json --format json
+```
+
+The plan uses the execution planner and lists providers, scopes, availability, selection reasons and skipped checks. No provider runs. Pass a previous JSON check report with `--history` to see the last recorded duration for the same provider, scope and file-level or full run. Unknown times stay unknown. Parallel checks and shared pytest and coverage runs overlap, so adding the estimates can overstate elapsed time.
+
+If a comment changes `pyproject.toml`, the plan names it as the reason for a full check. The plan's `expandedBy` and the result's `inputs.expandedBy` contain the same paths. Unfamiliar root TOML, INI, CFG, YAML and lock files also widen the run. A member package's configuration affects its own scope under the usual workspace rules.
+
+### Read a JSON check report
+
+The report captures the checked-out Git revision and dirty state before providers start. `repository.dirtyFingerprint` hashes staged changes and the names, modes and contents of modified and untracked files visible to Git. It is null for clean trees or when a complete fingerprint is unavailable. Use the revision and fingerprint together. Treat unavailable Git information as unknown.
+
+`inputs` records category selection, configuration files, baseline, changed paths, base, jobs and the report policy. Each result records `configured`, `available`, `executed`, `incomplete`, `status` (including `skipped`), scope, reason and paths. `command` is the primary replay command. `commands` preserves the actual argument lists for multi-command checks and private temporary reports. Review arguments before sharing reports. `toolVersion` comes from local package metadata or the built-in provider version and stays null when unknown. `testCounts` is null without structured evidence. Built-in pytest collects counts when it can use a private JUnit report.
+
+`summary.durationMs` measures elapsed check time. `environment` records Python, OS, architecture and available GitHub run identifiers. A CI integration can supply `PYREPNIX_CI_QUEUE_MS` and `PYREPNIX_CI_EXECUTION_MS` as nonnegative integers. The report keeps these separate in `environment.ciTiming.queueMs` and `environment.ciTiming.executionMs`. Pyrepnix makes no CI network requests.
 
 ## Monorepos and workspaces
 

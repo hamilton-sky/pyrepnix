@@ -8,11 +8,12 @@ from pathlib import Path
 
 from pyrepnix import __version__
 from pyrepnix.audit import run_audit
-from pyrepnix.check import run_check
+from pyrepnix.check import plan_tasks, run_check
 from pyrepnix.config.baseline import BaselineError, write_baseline
 from pyrepnix.config.settings import ConfigError, load_config, suggest
 from pyrepnix.core.categories import CATEGORIES, CATEGORY_IDS
 from pyrepnix.fix import run_fix
+from pyrepnix.preview import preview, render_preview
 from pyrepnix.providers.catalog import PROVIDERS
 from pyrepnix.reporting import reporters
 from pyrepnix.reporting.terminal import Painter, use_color
@@ -62,6 +63,8 @@ Run pyrepnix COMMAND --help for more examples.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Examples
   pyrepnix check tests
+  pyrepnix check tests --isolated-imports
+  pyrepnix check lint --changed --plan --history report.json
   pyrepnix check lint --changed
   pyrepnix check --changed origin/main
   pyrepnix check --format json --output report.json
@@ -70,6 +73,15 @@ Put the category before --changed. Run pyrepnix categories for the full list.
 Exit codes are 0 for success, 1 for findings and 2 for an incomplete check.""",
     )
     check.add_argument("category", nargs="?", type=_category, help="run one category, such as lint or tests")
+    check.add_argument("--plan", action="store_true", help="preview checks without executing providers")
+    check.add_argument("--history", type=Path, metavar="FILE", help="estimate times from a previous JSON check report")
+    check.add_argument(
+        "--isolated-imports",
+        nargs="?",
+        const="",
+        metavar="FILE",
+        help="only import test modules in fresh interpreters (executes project code)",
+    )
     check.add_argument("--details", action="store_true", help="show findings, locations, and remediation")
     check.add_argument("--format", choices=("text", "json", "sarif", "github", "markdown"), default="text")
     check.add_argument("--output", type=Path, help="write the formatted report to this file")
@@ -139,6 +151,22 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--yes cannot be combined with --plan")
     if args.command == "setup" and args.apply_plan is not None and (args.plan or args.select is not None):
         parser.error("--apply-plan cannot be combined with --plan or --select")
+    if args.command == "check":
+        if args.plan and (
+            args.write_baseline or args.prune_baseline or args.only_new or args.format not in ("json", "text")
+        ):
+            parser.error("--plan supports text or JSON without baseline writes or --only-new")
+        if args.history and not args.plan:
+            parser.error("--history requires --plan")
+        if args.isolated_imports is not None and (
+            args.category not in (None, "tests")
+            or args.changed is not None
+            or args.write_baseline
+            or args.prune_baseline
+        ):
+            parser.error(
+                "--isolated-imports checks tests only and cannot be combined with --changed or baseline writes"
+            )
     if args.command == "check" and args.changed is not None and (args.write_baseline or args.prune_baseline):
         parser.error("--changed cannot be combined with --write-baseline or --prune-baseline")
     if args.command == "check" and args.category and (args.write_baseline or args.prune_baseline):
@@ -224,6 +252,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.changed in CATEGORY_IDS and not args.category:
                 print(f"To check a category, use `pyrepnix check {args.changed} --changed`.", file=sys.stderr)
             return EXIT_ERROR
+    if args.plan:
+        tasks, missing = plan_tasks(ctx, config, args.category, changed, args.isolated_imports)
+        try:
+            plan = preview(tasks, missing, changed, args.history)
+            _emit(reporters.render_json(plan) if args.format == "json" else render_preview(plan), args.output)
+        except (OSError, ValueError, RecursionError) as error:
+            print(f"pyrepnix: could not produce check plan: {error}", file=sys.stderr)
+            return EXIT_ERROR
+        return EXIT_ERROR if missing or any(t.unavailable and not t.skip for t in tasks) else 0
     try:
         run = run_check(
             ctx,
@@ -231,6 +268,9 @@ def main(argv: list[str] | None = None) -> int:
             only=args.category,
             use_baseline=not (args.no_baseline or args.write_baseline),
             changed=changed,
+            isolated_imports=args.isolated_imports,
+            base=args.changed or None,
+            provenance=args.format == "json",
         )
     except BaselineError as error:
         print(f"pyrepnix: {error}", file=sys.stderr)
