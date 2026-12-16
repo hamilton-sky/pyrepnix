@@ -65,6 +65,46 @@ def test_invalid_baseline_reports_error(repo, capsys) -> None:
     assert "Invalid baseline" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("option", ["--write-baseline", "--prune-baseline"])
+def test_incomplete_check_leaves_baseline_intact(repo, capsys, option) -> None:
+    baseline = repo.write(".pyrepnix-baseline.json", '{"schemaVersion":1,"entries":[{"fingerprint":"old"}]}')
+    before = baseline.read_bytes()
+    repo.tool("ruff", stdout="[]")
+    repo.tool("pytest")
+    repo.write("pyrepnix.toml", '[categories]\ntypes = "required"\n')
+    assert main(["-C", str(repo.root), "check", option]) == 2
+    err = capsys.readouterr().err
+    assert "Type safety is required" in err and "Baseline unchanged" in err
+    assert baseline.read_bytes() == before
+
+
+def test_baseline_write_refuses_to_replace_a_non_baseline_file(repo, capsys) -> None:
+    repo.tool("ruff", stdout="[]")
+    repo.tool("pytest")
+    repo.write("pyrepnix.toml", '[baseline]\npath = "pyproject.toml"\n')
+    project = repo.root / "pyproject.toml"
+    before = project.read_bytes()
+    assert main(["-C", str(repo.root), "check", "--write-baseline"]) == 2
+    assert "Invalid baseline" in capsys.readouterr().err
+    assert project.read_bytes() == before
+
+
+def test_failed_baseline_replace_keeps_the_original(repo, capsys, monkeypatch) -> None:
+    baseline = repo.write(".pyrepnix-baseline.json", '{"schemaVersion":1,"entries":[{"fingerprint":"old"}]}')
+    before = baseline.read_bytes()
+    repo.tool("ruff", stdout="[]")
+    repo.tool("pytest")
+
+    def refuse_replace(src, dest):
+        raise OSError("read-only directory")
+
+    monkeypatch.setattr("pyrepnix.repository.files.os.replace", refuse_replace)
+    assert main(["-C", str(repo.root), "check", "--prune-baseline"]) == 2
+    assert "read-only directory" in capsys.readouterr().err
+    assert baseline.read_bytes() == before
+    assert not list(repo.root.glob("*.tmp"))
+
+
 def test_partial_check_does_not_claim_findings_resolved(repo, capsys) -> None:
     repo.tool("ruff", stdout="[]")
     (repo.root / ".pyrepnix-baseline.json").write_text('{"schemaVersion": 1, "entries": [{"fingerprint": "old"}]}')

@@ -126,7 +126,11 @@ def main(argv: list[str] | None = None) -> int:
         print("pyrepnix: no Python project found here (no pyproject.toml, setup.py, or .py files).", file=sys.stderr)
         return EXIT_ERROR
     if args.command == "fix":
-        fixed = run_fix(ctx, config, args.category, check=not args.no_check)
+        try:
+            fixed = run_fix(ctx, config, args.category, check=not args.no_check)
+        except BaselineError as error:
+            print(f"pyrepnix: {error}", file=sys.stderr)
+            return EXIT_ERROR
         if not fixed.fixers:
             print("Nothing to fix.")
             return 0
@@ -178,6 +182,10 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
 
     if args.write_baseline or args.prune_baseline:
+        if run.exit_code == EXIT_ERROR:
+            print(reporters.render_check(run, paint), file=sys.stderr)
+            print("pyrepnix: Check incomplete. Baseline unchanged.", file=sys.stderr)
+            return EXIT_ERROR
         try:
             count = write_baseline(root, config.baseline_path, run.results, prune_only=args.prune_baseline)
         except BaselineError as error:

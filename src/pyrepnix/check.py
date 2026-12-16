@@ -310,13 +310,13 @@ def run_check(
     use_baseline: bool = True,
     changed: Collection[str] | None = None,
 ) -> HealthRun:
+    baseline = read_baseline(ctx.root, config.baseline_path) if use_baseline else None
     tasks, missing = plan_tasks(ctx, config, only, changed)
     with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp, ThreadPoolExecutor(max_workers=config.jobs) as pool:
         results = [r for batch in pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks) for r in batch]
     order = {c: i for i, c in enumerate(CATEGORY_IDS)}
     results.sort(key=lambda r: (order.get(r.category, 99), r.provider))
 
-    baseline = read_baseline(ctx.root, config.baseline_path) if use_baseline else None
     findings = [f for r in results for f in r.findings]
     new = existing = 0
     for finding in findings:
