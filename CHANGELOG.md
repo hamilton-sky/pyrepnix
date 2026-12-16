@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (2026-12-16)
+
+- Verify custom test commands with fresh JUnit XML or JSON and a minimum executed count. Label unverified successes and protect baselines after incomplete runs.
+- Add `check tests --isolated-imports` with configurable working directory, search path and one-file reproduction commands.
+- Preview check scopes with `check --plan`, explain full checks after configuration changes and estimate durations from a previous JSON report.
+- Include pre-run Git identity, selection inputs, provider state, available versions, test counts and optional CI timing in JSON.
+- Run acceptance suites concurrently, share quality checks across the Linux matrix and test reports and isolated imports on Windows. Gate PyPI publishing on CI for the exact commit being packaged.
+
 ## 0.2.3 (2026-12-16)
 
 - Add a quick start, category and provider suggestions, flexible placement of `-C` and `--no-color`, and space-separated provider IDs for `setup --select`.

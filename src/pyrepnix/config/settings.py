@@ -62,6 +62,10 @@ class Config:
     test_command: list[str] | None = None
     """`[tool.pyrepnix.tests] command`: the project's own test command, run instead of pytest/unittest."""
     tests_timeout_override: int | None = None
+    test_report: str | None = None
+    min_executed: int = 1
+    import_cwd: str = "."
+    import_path: list[str] = field(default_factory=list)
 
     @property
     def tests_timeout_seconds(self) -> int:
@@ -162,11 +166,27 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     _check_keys(providers, ("disable",), "providers")
     config.disabled_providers = list(_expect(providers.get("disable", []), list, "providers.disable"))
     tests = _expect(data.get("tests", {}), dict, "tests")
-    _check_keys(tests, ("command", "timeout-seconds"), "tests")
+    _check_keys(tests, ("command", "timeout-seconds", "report", "min-executed", "import-cwd", "import-path"), "tests")
     if "command" in tests:
         config.test_command = _command(tests["command"], "tests.command")
     if "timeout-seconds" in tests:
         config.tests_timeout_override = max(1, _expect(tests["timeout-seconds"], int, "tests.timeout-seconds"))
+    if "report" in tests:
+        report = _expect(tests["report"], str, "tests.report")
+        if Path(report).suffix.lower() not in (".xml", ".json") or Path(report).anchor or ".." in Path(report).parts:
+            raise ConfigError("tests.report must be a repository-relative .xml or .json file.")
+        if "test-command" in config.disabled_providers:
+            raise ConfigError("tests.report requires the test-command provider.")
+        config.test_report = report
+    if "min-executed" in tests:
+        config.min_executed = _expect(tests["min-executed"], int, "tests.min-executed")
+        if config.test_report is None or config.min_executed < 1:
+            raise ConfigError("tests.min-executed requires tests.report and must be at least 1.")
+    config.import_cwd = _expect(tests.get("import-cwd", "."), str, "tests.import-cwd")
+    config.import_path = _expect(tests.get("import-path", []), list, "tests.import-path")
+    for directory in [config.import_cwd, *config.import_path]:
+        if not isinstance(directory, str) or not directory or Path(directory).anchor or ".." in Path(directory).parts:
+            raise ConfigError("tests.import-cwd and tests.import-path need repository-relative directories.")
     for index, raw in enumerate(_expect(data.get("custom-checks", []), list, "custom-checks")):
         where = f"custom-checks[{index}]"
         _expect(raw, dict, where)

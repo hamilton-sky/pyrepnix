@@ -268,3 +268,71 @@ def test_bar_workspace_changed_one_member(tmp_path: Path, capsys: pytest.Capture
     assert [c for c in result(report, "ruff")["command"] if c.endswith(".py")] == [core]
     scopes = sorted(r["scope"] for r in report["results"] if r["provider"] == "pytest")
     assert scopes == [".", "packages/a"]
+
+
+def test_preview_names_expanding_config_and_uses_history_without_execution(tmp_path, capsys):
+    repo = make_single(tmp_path)
+    repo.write("pyproject.toml", PYPROJECT + "\n# comment only\n")
+    code, actual = repo.json(capsys, "check", "lint", "--changed")
+    assert code == 0 and actual["inputs"]["expandedBy"] == ["pyproject.toml"]
+    ruff = result(actual, "ruff")
+    assert ruff["command"][-1] == "." and "pyproject.toml" in ruff["reason"]
+    saved = tmp_path / "before.json"
+    saved.write_text(json.dumps(actual))
+    args = ("check", "lint", "--plan", "--changed", "--history", str(saved))
+    code, plan = repo.json(capsys, *args)
+    assert code == 0 and not repo.log.exists()
+    assert plan["expandedBy"] == ["pyproject.toml"]
+    task = next(t for t in plan["tasks"] if t["provider"] == "ruff")
+    assert task["reason"] == ruff["reason"] and task["scope"] == "."
+    assert task["estimatedDurationMs"] == ruff["durationMs"]
+    code, output, _ = repo.run(capsys, *args)
+    assert code == 0 and "pyproject.toml" in output and not repo.log.exists()
+    saved.write_text("invalid")
+    assert repo.run(capsys, *args)[0] == 2 and not repo.log.exists()
+
+
+def test_repository_identity_is_pre_run_and_includes_untracked_contents(tmp_path, capsys, monkeypatch):
+    repo = make_single(tmp_path)
+    monkeypatch.setenv("PYREPNIX_CI_QUEUE_MS", "314")
+    monkeypatch.setenv("PYREPNIX_CI_EXECUTION_MS", "20")
+    monkeypatch.setenv("MY_SECRET", "do-not-include")
+    code, report = repo.json(capsys, "check", "lint")
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo.root, text=True).strip()
+    assert code == 0 and report["repository"]["revision"] == revision
+    assert report["repository"]["dirty"] is False and report["repository"]["dirtyFingerprint"] is None
+    assert report["environment"]["ciTiming"] == {"queueMs": 314, "executionMs": 20}
+    assert "do-not-include" not in json.dumps(report)
+    assert "python" in report["environment"] and report["summary"]["durationMs"] >= 0
+    repo.write("new.txt", "foo")
+    _, first = repo.json(capsys, "check", "lint", "--changed")
+    assert not result(first, "ruff")["executed"] and result(first, "ruff")["available"]
+    fingerprint = first["repository"]["dirtyFingerprint"]
+    assert fingerprint and first["repository"]["dirty"]
+    assert repo.json(capsys, "check", "lint")[1]["repository"]["dirtyFingerprint"] == fingerprint
+    repo.write("new.txt", "bar")
+    assert repo.json(capsys, "check", "lint")[1]["repository"]["dirtyFingerprint"] != fingerprint
+
+
+def test_preview_scope_selection_and_unsafe_combinations(tmp_path, capsys):
+    repo = make_workspace(tmp_path)
+    repo.write("packages/a/src/a/core.py")
+    code, data = repo.json(capsys, "check", "tests", "--changed", "--plan")
+    assert code == 0 and [t["scope"] for t in data["tasks"]] == [".", "packages/a"]
+    for args in (
+        ["--plan", "--write-baseline"],
+        ["--plan", "--format", "sarif"],
+        ["--history", "file.json"],
+        ["--isolated-imports", "--changed"],
+        ["--isolated-imports", "--prune-baseline"],
+    ):
+        assert repo.run(capsys, "check", *args)[0] == 2
+    assert not repo.log.exists()
+
+
+def test_unfamiliar_root_config_keeps_full_scope(tmp_path, capsys):
+    repo = make_single(tmp_path)
+    repo.write("company-style.toml", "# configuration")
+    code, report = repo.json(capsys, "check", "lint", "--changed")
+    assert code == 0 and report["inputs"]["expandedBy"] == ["company-style.toml"]
+    assert repo.calls("ruff", "check")[0][-1] == "."

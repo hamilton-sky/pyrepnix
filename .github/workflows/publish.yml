@@ -12,16 +12,14 @@ on:
   push:
     tags: ["v*"]
     branches: [main]
-    paths: ["src/pyrepnix/__init__.py"]
 
 permissions:
   contents: read
 
-concurrency:
-  group: publish
-  cancel-in-progress: false
-
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: build and test the package
     runs-on: ubuntu-latest
@@ -30,15 +28,27 @@ jobs:
       release: ${{ steps.decide.outputs.release }}
       tag: ${{ steps.decide.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.x"
 
       - name: Decide whether to release
         id: decide
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- src/pyrepnix/__init__.py)"
+            if [[ -z "$changed" ]]; then
+              echo "release=none" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           version="$(PYTHONPATH=src python -c 'import pyrepnix; print(pyrepnix.__version__)')"
           tag="v${version}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
@@ -48,7 +58,7 @@ jobs:
               exit 1
             fi
             echo "release=tag" >> "$GITHUB_OUTPUT"
-          elif git ls-remote --exit-code --tags origin "refs/tags/${tag}" > /dev/null; then
+          elif git show-ref --verify --quiet "refs/tags/${tag}"; then
             echo "${tag} already exists: nothing to release"
             echo "release=none" >> "$GITHUB_OUTPUT"
           else
@@ -81,8 +91,13 @@ jobs:
 
   publish:
     name: publish to PyPI
-    needs: build
-    if: needs.build.outputs.release != 'none'
+    needs: [ci, build]
+    if: >-
+      needs.ci.result == 'success' && needs.build.result == 'success' &&
+      (needs.build.outputs.release == 'merge' || needs.build.outputs.release == 'tag')
+    concurrency:
+      group: publish-${{ needs.build.outputs.tag }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -97,8 +112,6 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          skip-existing: true  # a version already on PyPI (published before its tag) still gets its tag below
 
   tag:
     name: tag the released commit
