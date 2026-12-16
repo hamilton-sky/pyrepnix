@@ -113,3 +113,9 @@ def test_cli_rejects_unknown_scope(repo, capsys) -> None:
     assert code == 2
     assert "invalid configuration" in err
     assert "Did you mean 'packages/a'?" in err
+
+
+def test_tests_alone_are_a_python_project(tmp_path) -> None:
+    (tmp_path / "test_example.py").write_text("def test_ok(): pass\n")
+    ctx = detect_repository(tmp_path)
+    assert ctx.is_python and not ctx.source_files and ctx.test_files == ["test_example.py"]

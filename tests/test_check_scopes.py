@@ -141,3 +141,34 @@ def test_single_package_has_no_scope_key(repo, capsys) -> None:
     code, data = check(repo, capsys)
     assert code == 1
     assert "scope" not in json.dumps(data)
+
+
+def test_required_tests_need_an_eligible_workspace_scope(repo, capsys) -> None:
+    repo.write("pyproject.toml", PYPROJECT + '\n[tool.pyrepnix.categories]\ntests = "required"\n')
+    repo.write("packages/a/pyproject.toml", "")
+    (repo.root / "tests/test_demo.py").unlink()
+    repo.tool("pytest")
+    code, data = check(repo, capsys, "tests")
+    assert code == 2 and data["summary"]["missingRequired"] == ["tests"]
+
+    repo.write("packages/a/tests/test_a.py", TEST)
+    from pyrepnix.check import plan_tasks
+    from pyrepnix.config.settings import Config
+    from pyrepnix.repository.detect import detect_repository
+
+    tasks, missing = plan_tasks(detect_repository(repo.root), Config(category_modes={"tests": "required"}), "tests", [])
+    assert not tasks and not missing
+
+
+def test_pylint_respects_category_selection_and_modes(repo, capsys) -> None:
+    repo.write("pyproject.toml", "[tool.pylint]\n")
+    repo.tool("pylint", stdout=json.dumps([{"symbol": "unused-import"}, {"symbol": "duplicate-code"}]))
+    for category in ("lint", "duplication"):
+        code, report = check(repo, capsys, category)
+        [result] = report["results"]
+        assert code == 1 and result["category"] == category
+        assert [f["category"] for f in result["findings"]] == [category]
+    repo.write("pyrepnix.toml", '[categories]\nlint = "off"\nduplication = "required"\n')
+    code, report = check(repo, capsys)
+    assert code == 1 and report["results"][0]["category"] == "duplication"
+    assert check(repo, capsys, "lint")[1]["results"] == []

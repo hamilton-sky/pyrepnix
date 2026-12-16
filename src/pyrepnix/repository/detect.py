@@ -76,7 +76,7 @@ class RepositoryContext:
 
     @property
     def is_python(self) -> bool:
-        return bool(self.source_files) or "pyproject.toml" in self.files or "setup.py" in self.files
+        return bool(self.source_files or self.test_files) or self.has_file("pyproject.toml")
 
     @property
     def tool(self) -> dict[str, Any]:
@@ -231,9 +231,11 @@ def detect_repository(root: Path) -> RepositoryContext:
     tool = pyproject.get("tool", {}) if isinstance(pyproject.get("tool"), dict) else {}
     deps = _collect_dependencies(root, pyproject, files)
     manager, evidence = _env_manager(root, file_set, tool)
-    python_files = [f for f in files if f.endswith((".py", ".pyi"))]
-    test_files = [f for f in python_files if _is_test_file(f)]
-    source_files = [f for f in python_files if f not in set(test_files)]
+    test_files: list[str] = []
+    source_files: list[str] = []
+    for file in files:
+        if file.endswith((".py", ".pyi")):
+            (test_files if _is_test_file(file) else source_files).append(file)
     scopes, scope_diagnostics = detect_scopes(root, pyproject, files, test_files)
     diagnostics.extend(scope_diagnostics)
     frameworks = sorted({fw for dep, fw in WEB_FRAMEWORKS.items() if dep in deps})

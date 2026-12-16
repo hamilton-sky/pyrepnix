@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import tempfile
 from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
@@ -89,7 +88,7 @@ class HealthRun:
 class Task:
     id: str
     name: str
-    category: str
+    categories: tuple[str, ...]
     provider: Provider | None = None
     command: list[str] | None = None
     custom: CustomCheck | None = None
@@ -99,6 +98,11 @@ class Task:
     skip: str | None = None
     tests: Task | None = None
     """The pytest task whose run this coverage task shares (one suite run, two results)."""
+
+    @property
+    def category(self) -> str:
+        """Report a provider once, under its first selected category."""
+        return self.categories[0]
 
 
 def _changed_paths(provider: Provider, ctx: RepositoryContext, kept: list[str]) -> list[str]:
@@ -138,13 +142,21 @@ def plan_tasks(
         detection = detect(provider, ctx, config)
         if not detection.active:
             continue
-        covered.update(provider.categories)
+        categories = tuple(
+            c
+            for c in provider.categories
+            if (wanted is None or c in wanted) and any(config.mode(c, path) != "off" for path in paths)
+        )
+        if not categories:
+            continue
+        if workspace and provider.id == "pytest":
+            # Count eligible scopes before --changed narrows the run, even if none changed.
+            scoped_tests = {s.path for s in ctx.scopes if s.has_tests and config.mode("tests", s.path) != "off"}
+            if not scoped_tests:
+                continue
+        covered.update(categories)
         if provider.run is None:
             continue  # audit-only: runs as part of another provider (e.g. Hypothesis inside pytest)
-        if all(config.mode(provider.category, path) == "off" for path in paths):
-            continue
-        if wanted is not None and wanted.isdisjoint(provider.categories):
-            continue
         command = resolve_command(provider, ctx)
         unavailable = None
         if command is None:
@@ -155,23 +167,21 @@ def plan_tasks(
             )
         if workspace and provider.id == "pytest":
             for scope in ctx.scopes:
-                if scope.has_tests and config.mode(provider.category, scope.path) != "off":
-                    scoped_tests.add(scope.path)
-                    if affected is not None and scope.path not in affected:
-                        continue
-                    tasks.append(
-                        Task(
-                            f"{provider.id}@{scope.path}",
-                            provider.name,
-                            provider.category,
-                            provider,
-                            command,
-                            unavailable=unavailable,
-                            scope=scope.path,
-                        )
+                if scope.path not in scoped_tests or (affected is not None and scope.path not in affected):
+                    continue
+                tasks.append(
+                    Task(
+                        f"{provider.id}@{scope.path}",
+                        provider.name,
+                        categories,
+                        provider,
+                        command,
+                        unavailable=unavailable,
+                        scope=scope.path,
                     )
+                )
             continue
-        task = Task(provider.id, provider.name, provider.category, provider, command, unavailable=unavailable)
+        task = Task(provider.id, provider.name, categories, provider, command, unavailable=unavailable)
         if narrow and provider.file_types is not None:
             task.paths = _changed_paths(provider, ctx, kept)
             if not task.paths:
@@ -182,7 +192,7 @@ def plan_tasks(
         if config.mode(custom.category) == "off" or (wanted is not None and custom.category not in wanted):
             continue
         covered.add(custom.category)
-        tasks.append(Task(custom.id, custom.name, custom.category, custom=custom))
+        tasks.append(Task(custom.id, custom.name, (custom.category,), custom=custom))
     tasks = _share_test_run(tasks)
     missing = [
         c for c in CATEGORY_IDS if config.mode(c) == "required" and c not in covered and (wanted is None or c in wanted)
@@ -203,7 +213,7 @@ def _share_test_run(tasks: list[Task]) -> list[Task]:
 
     Only for a single-package run: in a workspace pytest runs once per scope and coverage once at the root.
     """
-    by_id = {t.id: t for t in tasks}
+    by_id = {t.id: t for t in tasks if t.provider is not None}
     pytest, coverage = by_id.get("pytest"), by_id.get("coverage")
     if pytest is None or coverage is None:
         return tasks
@@ -237,12 +247,11 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> l
     slow = task.category in ("tests", "coverage")
     timeout = float(config.tests_timeout_seconds if slow else config.timeout_seconds)
     provider = _provider_id(task)
-    if task.unavailable:
-        return [HealthResult(provider, task.name, task.category, "error", message=task.unavailable, scope=task.scope)]
     if task.skip:
         return [HealthResult(provider, task.name, task.category, "skipped", message=task.skip, scope=task.scope)]
-    task_tmp = tmp / re.sub(r"[^\w.-]", "_", task.id)
-    task_tmp.mkdir(parents=True, exist_ok=True)
+    if task.unavailable:
+        return [HealthResult(provider, task.name, task.category, "error", message=task.unavailable, scope=task.scope)]
+    task_tmp = Path(tempfile.mkdtemp(dir=tmp))
     tests_outcome: Outcome | None = None
     try:
         if task.custom is not None:
@@ -267,16 +276,18 @@ def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config
     provider = _provider_id(task)
     duration = sum(c.duration_ms for c in outcome.commands)
     command = outcome.commands[0].args if outcome.commands else None
+    kept = []
     for finding in outcome.findings:
         if finding.type == "check-failed":
             finding.category = task.category
-    if len(ctx.scopes) > 1:
-        kept = []
-        for finding in outcome.findings:
+        if finding.category not in task.categories:
+            continue
+        if len(ctx.scopes) > 1:
             finding.with_scope(task.scope if task.scope is not None else scope_of(finding.file, ctx.scopes))
-            if config.mode(finding.category, finding.scope) != "off":
-                kept.append(finding)
-        outcome.findings = kept
+            if config.mode(finding.category, finding.scope) == "off":
+                continue
+        kept.append(finding)
+    outcome.findings = kept
     if outcome.error:
         return HealthResult(
             provider, task.name, task.category, "error", outcome.findings, duration, outcome.error, command, task.scope
