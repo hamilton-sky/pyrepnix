@@ -60,9 +60,17 @@ def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
         process.kill()
 
 
-def run_command(args: list[str], cwd: Path, timeout: float, env: dict[str, str] | None = None) -> CommandResult:
+def run_command(
+    args: list[str],
+    cwd: Path,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    *,
+    unset_env_prefixes: tuple[str, ...] = (),
+) -> CommandResult:
     started = time.monotonic()
     merged_env = {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", **(env or {})}
+    merged_env = {key: value for key, value in merged_env.items() if not key.upper().startswith(unset_env_prefixes)}
     merged_env.pop("FORCE_COLOR", None)
     try:
         process = subprocess.Popen(  # noqa: S603 - args come from the provider catalog, no shell

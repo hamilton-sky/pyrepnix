@@ -12,6 +12,8 @@ from pyrepnix.providers.execution import TESTS_TIMEOUT_KEY as TESTS_TIMEOUT_KEY
 from pyrepnix.providers.execution import Parser as Parser
 from pyrepnix.providers.execution import _python as _python
 from pyrepnix.providers.execution import simple as simple
+from pyrepnix.providers.frameworks import FRAMEWORK_PROVIDERS
+from pyrepnix.providers.infrastructure import INFRA_PROVIDERS
 from pyrepnix.providers.monorepo import MONOREPO
 from pyrepnix.providers.packaging import CHANGELOG_NAMES as CHANGELOG_NAMES
 from pyrepnix.providers.packaging import CLI_PUBLISH as CLI_PUBLISH
@@ -22,6 +24,7 @@ from pyrepnix.providers.packaging import TOKEN_INPUT as TOKEN_INPUT
 from pyrepnix.providers.packaging import publish_workflows as publish_workflows
 from pyrepnix.providers.pytest_runner import PYTEST_ARGS as PYTEST_ARGS
 from pyrepnix.providers.pytest_runner import coverage_with_tests as coverage_with_tests
+from pyrepnix.providers.python_quality import QUALITY_PROVIDERS
 from pyrepnix.providers.quality import (
     ARCHITECTURE_PROVIDERS,
     DEAD_CODE_PROVIDERS,
@@ -63,6 +66,9 @@ PROVIDERS: tuple[Provider, ...] = (
     *REGRESSION_PROVIDERS,
     MONOREPO,
     PACKAGE_ARTIFACTS,
+    *FRAMEWORK_PROVIDERS,
+    *INFRA_PROVIDERS,
+    *QUALITY_PROVIDERS,
 )
 
 PROVIDERS_BY_ID = {provider.id: provider for provider in PROVIDERS}

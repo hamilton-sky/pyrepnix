@@ -8,6 +8,16 @@ It is a Python port of [**RepNix**](https://github.com/zakaihamilton/repnix) by 
 
 pyrepnix orchestrates the tools you choose. It does not replace ruff, mypy, pytest, coverage.py, Bandit, pip-audit, or anything else you already run.
 
+## Optional integrations
+
+Start with `pyrepnix setup --interactive` to see the repository inventory. Enter `gaps` for ranked suggestions, `why mypy` to review a recommendation, or `preview mypy` to see the plan and return to selection. Enter `q` to exit before applying.
+
+Select optional checks in your project configuration. Audit and planning never execute these integrations.
+
+- [Framework checks](docs/frameworks.md) support Django deployment settings and migration drift, plus static analysis of literal FastAPI and Flask routes.
+- [Python quality checks](docs/python-quality.md) measure function complexity, compare statement blocks and identify local import cycles.
+- [Infrastructure checks](docs/infrastructure.md) use separately installed Checkov or Trivy binaries for defensive configuration review.
+
 ## Workspace verification
 
 Use `pyrepnix audit --scopes` to see detected capabilities and ranked suggestions for each package. `pyrepnix explain lint` shows why a category applies. Both inspect configuration without running providers. `pyrepnix graph` lists local dependencies from consumer to dependency. These commands support `--format json`.
@@ -128,19 +138,20 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | Category | What it protects | Providers |
 | --- | --- | --- |
 | `types` | Type safety | mypy, Pyright |
-| `lint` | Linting | Ruff, Flake8, Pylint |
+| `lint` | Linting | Ruff, Flake8, Pylint, native complexity |
 | `format` | Formatting | Ruff formatter, Black, isort |
 | `tests` | Tests | pytest, unittest (standard library, when pytest is not used), the project's own test command (`tests/run.sh` or `[tool.pyrepnix.tests] command`) |
 | `coverage` | Test coverage | coverage.py (with an optional minimum) |
 | `dead-code` | Unused code and dependencies | Vulture, deptry |
-| `duplication` | Repeated code | Pylint (`duplicate-code`) |
+| `duplication` | Repeated code | Pylint (`duplicate-code`), native duplicate blocks |
 | `security` | Vulnerable dependencies | pip-audit, OSV-Scanner |
-| `code-security` | Source code security | Bandit, Semgrep (with your `.semgrep.yml`) |
+| `code-security` | Source and infrastructure configuration | Bandit, Semgrep, Checkov, Trivy |
+| `framework` | Deployment settings, migrations and routes | Django, FastAPI, Flask |
 | `property-testing` | Property-based testing | Hypothesis (runs inside pytest) |
 | `api-compatibility` | Breaking public API changes | Static Python signature comparison |
 | `performance` | Benchmark slowdowns | Run pytest-benchmark or compare saved JSON reports |
 | `monorepo` | Workspace dependency and Python requirements | Built-in consistency check |
-| `architecture` | Import boundaries | Import Linter |
+| `architecture` | Import boundaries | Import Linter, native import cycle detection |
 | `secrets` | Committed credentials | Gitleaks |
 | `licenses` | License policy | pip-licenses (with your allow/deny lists) |
 | `documentation` | Docs and docstrings | codespell, interrogate |

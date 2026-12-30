@@ -18,7 +18,10 @@ class Capability:
 
 _DEFINITIONS: dict[str, dict[str, str]] = {
     "types": {"static-types": "Check annotated code for incompatible types."},
-    "lint": {"static-lint": "Check source for suspicious code patterns and lint rules."},
+    "lint": {
+        "complexity": "Identify overly complex functions.",
+        "static-lint": "Check source for suspicious code patterns and lint rules.",
+    },
     "format": {
         "code-format": "Check Python code formatting.",
         "import-order": "Check import ordering.",
@@ -34,9 +37,18 @@ _DEFINITIONS: dict[str, dict[str, str]] = {
     },
     "duplication": {"duplicate-code": "Identify repeated source code."},
     "security": {"dependency-vulnerabilities": "Check dependencies against vulnerability advisories."},
-    "code-security": {"source-vulnerabilities": "Identify security weaknesses in source code."},
+    "framework": {
+        "django-deployment": "Inspect Django deployment settings.",
+        "django-migrations": "Check Django migration drift.",
+        "routes": "Inspect literal web route declarations.",
+    },
+    "code-security": {
+        "infrastructure": "Audit infrastructure configuration.",
+        "source-vulnerabilities": "Identify security weaknesses in source code.",
+    },
     "property-testing": {"generated-inputs": "Exercise properties with generated test inputs."},
     "architecture": {
+        "import-cycles": "Find circular dependencies in local imports.",
         "import-boundaries": "Check declared import boundaries.",
     },
     "secrets": {"secret-detection": "Identify exposed credentials in repository content."},
@@ -74,6 +86,15 @@ _CAPABILITIES_BY_ID = {
 }
 
 PROVIDER_CAPABILITIES: dict[str, tuple[str, ...]] = {
+    "django-check": ("django-deployment",),
+    "django-migrations": ("django-migrations",),
+    "fastapi-routes": ("routes",),
+    "flask-routes": ("routes",),
+    "trivy": ("infrastructure",),
+    "checkov": ("infrastructure",),
+    "complexity": ("complexity",),
+    "duplicate-blocks": ("duplicate-code",),
+    "import-cycles": ("import-cycles",),
     "package-artifacts": ("distribution-validation",),
     "monorepo": ("workspace-membership", "workspace-dependencies"),
     "mypy": ("static-types",),

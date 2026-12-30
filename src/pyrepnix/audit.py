@@ -14,6 +14,7 @@ from pyrepnix.providers.catalog import PROVIDERS_BY_ID
 from pyrepnix.repository.detect import RepositoryContext
 
 DEFAULT_PROVIDER = {
+    "framework": "django-check",
     "monorepo": "monorepo",
     "types": "mypy",
     "lint": "ruff",
@@ -37,6 +38,7 @@ DEFAULT_PROVIDER = {
 }
 
 REASONS = {
+    "framework": "Check deployment readiness, migrations or route contracts for your framework.",
     "monorepo": "Check workspace dependencies and Python version constraints for conflicts.",
     "types": "Annotations are only useful when something checks them.",
     "lint": "A fast linter catches unused imports, undefined names, and risky patterns in seconds.",

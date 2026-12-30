@@ -232,7 +232,8 @@ def plan_tasks(
         if provider.run is None:
             continue
         detection = detect(provider, ctx, config)
-        if not detection.active:
+        requested_binary = provider.id in config.infrastructure_tools and provider.id not in config.disabled_providers
+        if not detection.active and not requested_binary:
             continue
         # Hypothesis executes inside pytest, including when property-testing is the only selection.
         offered = (
@@ -269,6 +270,8 @@ def plan_tasks(
                 f"{provider.name} is declared but its `{provider.binary}` command was not found. "
                 f"Install the project's dev dependencies, or run: {install_hint(ctx, str(package))}"
             )
+        if requested_binary and command is None:
+            unavailable = f"Install {provider.name} and make its executable available on PATH."
         reason = "full check"
         if changed is not None:
             if provider.file_types is not None or (workspace and provider.id == "pytest"):
@@ -351,7 +354,7 @@ def plan_tasks(
         and (
             config.mode(c) == "required"
             or (
-                c in ("property-testing", "api-compatibility", "performance", "monorepo")
+                c in ("property-testing", "api-compatibility", "performance", "monorepo", "framework")
                 and wanted is not None
                 and any(config.mode(c, path) != "off" for path in paths)
             )

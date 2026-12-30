@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 (2026-12-30)
+
+- Select Checkov and Trivy for local infrastructure configuration checks. Missing requested tools and unusable reports make checks incomplete.
+- Run Django deployment and migration checks or inspect literal Flask and FastAPI routes with `check framework`.
+- Detect complex functions, repeated Python statements and local import cycles with opt-in static checks.
+- Explore recommendations and preview changes from the interactive setup prompt with `gaps`, `why ID` and `preview ID`.
+
 ## 0.8.0 (2026-12-30)
 
 - Verify required member lint, formatting, typing and test coverage. Exit 2 when execution evidence is missing. Add `check --strict` and branch and changed-line coverage budgets.

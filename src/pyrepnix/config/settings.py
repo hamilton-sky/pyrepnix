@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 
 MODES = ("required", "optional", "off")
 TOP_KEYS = (
+    "framework",
+    "quality",
+    "infrastructure",
     "strict",
     "workspace",
     "package",
@@ -106,6 +109,11 @@ class Config:
     performance_benchmark_paths: list[str] = field(default_factory=list)
     performance_timeout_seconds: int | None = None
     performance_max_regression_percent: float = 10.0
+    infrastructure_tools: list[str] = field(default_factory=list)
+    framework_tools: list[str] = field(default_factory=list)
+    quality_tools: list[str] = field(default_factory=list)
+    max_complexity: int = 10
+    min_duplicate_lines: int = 8
     strict: bool = False
     workspace_enabled: bool = False
     verify_coverage: bool = False
@@ -313,6 +321,26 @@ def _workspace_and_package(config: Config, data: dict[str, Any]) -> None:
         raise ConfigError("Package verification and budgets require explicit package.build = true.")
 
 
+def _optional_tools(config: Config, data: dict[str, Any]) -> None:
+    for section, allowed in (
+        ("infrastructure", ("checkov", "trivy")),
+        ("framework", ("django-check", "django-migrations", "fastapi-routes", "flask-routes")),
+        ("quality", ("complexity", "duplicate-blocks", "import-cycles")),
+    ):
+        table = _expect(data.get(section, {}), dict, section)
+        keys = ("tools", "max-complexity", "min-duplicate-lines") if section == "quality" else ("tools",)
+        _check_keys(table, keys, section)
+        tools = _expect(table.get("tools", []), list, f"{section}.tools")
+        if any(not isinstance(name, str) or name not in allowed for name in tools) or len(set(tools)) != len(tools):
+            raise ConfigError(f"{section}.tools must contain unique names from {', '.join(allowed)}.")
+        setattr(config, section + "_tools", list(tools))
+    quality = data.get("quality", {})
+    config.max_complexity = _expect(quality.get("max-complexity", 10), int, "quality.max-complexity")
+    config.min_duplicate_lines = _expect(quality.get("min-duplicate-lines", 8), int, "quality.min-duplicate-lines")
+    if config.max_complexity < 1 or config.min_duplicate_lines < 2:
+        raise ConfigError("quality.max-complexity must be positive and min-duplicate-lines at least 2.")
+
+
 def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     _expect(data, dict, "[tool.pyrepnix]")
     _check_keys(data, TOP_KEYS, "[tool.pyrepnix]")
@@ -325,6 +353,7 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
         _check_keys(table, ("categories",), f"[tool.pyrepnix.{where}]")
         config.scope_modes[scope] = _parse_modes(table.get("categories", {}), f"{where}.categories")
     _workspace_and_package(config, data)
+    _optional_tools(config, data)
     threshold = data.get("severity-threshold", "warning")
     if not isinstance(threshold, str) or threshold not in SEVERITY_ORDER:
         raise ConfigError("severity-threshold must be info, warning, or error.")

@@ -35,6 +35,7 @@ CATEGORIES: dict[str, tuple[str, str]] = {
         "Performance regression",
         "Checks measured benchmark results against a reference and an allowed slowdown.",
     ),
+    "framework": ("Framework checks", "Check web routes and Django deployment and migration readiness."),
     "monorepo": (
         "Monorepo health",
         "Checks workspace membership, dependencies, and health coverage across member scopes.",

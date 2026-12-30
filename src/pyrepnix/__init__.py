@@ -3,4 +3,4 @@
 A Python port of RepNix (https://github.com/zakaihamilton/repnix).
 """
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
