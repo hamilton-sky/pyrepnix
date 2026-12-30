@@ -23,11 +23,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Install PyRepnix with its runtime dependencies
+        run: python -m pip install .
       - name: Summarize the completed workflow
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          PYTHONPATH: src
         run: |
           python -m pyrepnix ci-timing --run "$RUN_ID" --compare-previous --output timing.txt
           echo "### [Run $RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
