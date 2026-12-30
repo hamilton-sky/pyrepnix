@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 (2026-12-30)
+
+- Select changed files and affected workspace tests with `check --incremental`. Dirty, incomplete and preview runs cannot advance the clean Git checkpoint.
+- Extend opt-in result reuse to complexity, duplicate blocks and import cycles. Selected source contents, membership and relevant thresholds invalidate the cache.
+- Snapshot sensitive environment values once per report to reduce repeated redaction work.
+
 ## 1.1.0 (2026-12-30)
 
 - Expand the read-only release gate from six to 60 pinned Python repositories. Check repository detection, active providers, workspace scopes, execution plans, setup previews and checkout cleanliness.

@@ -24,7 +24,8 @@ from pyrepnix.providers.catalog import PROVIDERS_BY_ID
 from pyrepnix.providers.performance import PERFORMANCE_ID
 from pyrepnix.providers.regression_data import RegressionError, inside
 from pyrepnix.providers.targets import ruff_targets
-from pyrepnix.repository.detect import MAX_FILES, RepositoryContext
+from pyrepnix.repository.detect import MAX_FILES, RepositoryContext, _is_test_file, _walk
+from pyrepnix.repository.scopes import scope_of
 from pyrepnix.repository.toml import load_toml
 from pyrepnix.runners.command import run_command
 
@@ -32,7 +33,8 @@ CACHE_VERSION = 3
 MAX_INPUT_BYTES = 128 * 1024 * 1024
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
 ELIGIBLE = frozenset({"ruff", "ruff-format"})
-STATIC = frozenset({API_ID, PERFORMANCE_ID})
+QUALITY = frozenset({"complexity", "duplicate-blocks", "import-cycles"})
+STATIC = frozenset({API_ID, PERFORMANCE_ID}) | QUALITY
 # These are Ruff's default excluded directories. If the configuration replaces its
 # default excludes or a target explicitly enters one of them, reuse is disabled.
 IGNORED = frozenset({".git", ".venv", ".ruff_cache", ".mypy_cache", ".pytest_cache"})
@@ -236,10 +238,39 @@ def _static_file(snapshot: _Snapshot, root: Path, relative: str) -> Path:
     return path
 
 
+def _quality_inputs(task: Task, ctx: RepositoryContext, config: Config, snapshot: _Snapshot) -> dict[str, Any]:
+    selected = {Path(file).as_posix() for file in task.paths} if task.paths is not None else None
+
+    def included(file: str) -> bool:
+        return (
+            file.endswith(".py")
+            and (task.scope is None or scope_of(file, ctx.scopes) == task.scope)
+            and (selected is None or file in selected)
+        )
+
+    sources = sorted(file for file in ctx.source_files if included(file))
+    # Recheck discovery against the planned context before both lookup and write.
+    # A new/deleted source during the run must never publish a partial snapshot.
+    current = _walk(ctx.root)
+    if len(current) >= MAX_FILES or sources != sorted(
+        file for file in current if included(file) and not _is_test_file(file)
+    ):
+        raise ValueError("quality source membership changed or exceeded discovery limit")
+    for file in sources:
+        _static_file(snapshot, ctx.root, file)
+    if task.id == "complexity":
+        return {"maximum": config.max_complexity}
+    if task.id == "duplicate-blocks":
+        return {"minimum": config.min_duplicate_lines}
+    return {}
+
+
 def _static_inputs(task: Task, ctx: RepositoryContext, config: Config) -> dict[str, Any]:
     snapshot = _Snapshot()
     root = ctx.root
-    if task.id == API_ID:
+    if task.id in QUALITY:
+        settings = _quality_inputs(task, ctx, config, snapshot)
+    elif task.id == API_ID:
         _static_file(snapshot, root, config.api_baseline)
         for relative in config.api_paths:
             _static_path(root, relative)
@@ -248,7 +279,7 @@ def _static_inputs(task: Task, ctx: RepositoryContext, config: Config) -> dict[s
         for name, path in sorted(_sources(root, config.api_paths, allow_missing=True).items()):
             _static_file(snapshot, root, path.relative_to(root).as_posix())
             snapshot.entries.append((name, path.relative_to(root).as_posix()))
-        settings: dict[str, Any] = {"paths": config.api_paths, "baseline": config.api_baseline}
+        settings = {"paths": config.api_paths, "baseline": config.api_baseline}
     else:
         if not config.performance_baseline or not config.performance_report:
             raise ValueError("missing comparison inputs")
@@ -401,7 +432,9 @@ def _read(path: Path, key: str, task: Task, config: Config) -> HealthResult | No
         )
         command, duration = payload.get("command"), payload.get("durationMs")
         message = payload.get("message")
-        if task.id in STATIC:
+        if task.id in QUALITY:
+            valid_command = command is None and message is None and all(f.type != "analysis-failed" for f in findings)
+        elif task.id in STATIC:
             valid_command = command is None and isinstance(message, str)
         else:
             valid_command = (
@@ -439,7 +472,12 @@ def _read(path: Path, key: str, task: Task, config: Config) -> HealthResult | No
 def _write(path: Path, key: str, result: HealthResult) -> None:
     if result.status not in ("pass", "warn", "fail") or not result.executed:
         return
-    if result.provider in STATIC:
+    if result.provider in QUALITY:
+        if result.command is not None or result.commands or result.message is not None:
+            return
+        if any(finding.type == "analysis-failed" for finding in result.findings):
+            return
+    elif result.provider in STATIC:
         if result.command is not None or result.commands or not isinstance(result.message, str):
             return
     elif result.message or not result.command:

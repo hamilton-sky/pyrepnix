@@ -123,6 +123,7 @@ Exit codes are 0 for success, 1 for findings and 2 for an incomplete check.""",
     check.add_argument("--strict", action="store_true", help="require verifiable coverage for selected scopes")
     check.add_argument("--build", action="store_true", help="build and inspect distributions for package-health")
     check.add_argument("--dashboard", action="store_true", help="browse the current full check alongside recorded runs")
+    check.add_argument("--incremental", action="store_true", help="select changes since the last clean successful run")
     check.add_argument("--cache", action="store_true", help="reuse eligible unchanged local checks")
     check.add_argument("--record", action="store_true", help="save a full check summary for history and dashboard")
     check.add_argument("--plan", action="store_true", help="preview checks without executing providers")
@@ -261,6 +262,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "setup" and args.apply_plan is not None and (args.plan or args.select is not None or args.ci):
         parser.error("--apply-plan cannot be combined with --plan, --select or --ci")
     if args.command == "check":
+        if args.incremental and (
+            args.changed is not None
+            or args.write_baseline
+            or args.prune_baseline
+            or args.record
+            or args.dashboard
+            or args.probes is not None
+            or args.isolated_imports is not None
+            or args.policy
+            or args.build
+            or args.plugin
+        ):
+            parser.error("--incremental requires a regular check without additional selectors, policy or writes")
         if args.build and (
             args.category not in (None, "package-health")
             or args.probes is not None
@@ -504,7 +518,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     changed = None
-    if args.changed is not None:
+    selection = None
+    if args.incremental:
+        from pyrepnix.incremental import select as select_incremental
+
+        try:
+            selection = select_incremental(
+                root, args.category, config.strict, not args.no_baseline, ctx=ctx, config=config
+            )
+        except ConfigError as error:
+            print_diagnostic(f"pyrepnix: {error}", file=sys.stderr)
+            return EXIT_ERROR
+        changed = selection.paths
+        config.coverage_base = selection.base
+        print_diagnostic(f"Incremental: {selection.reason}", file=sys.stderr)
+    elif args.changed is not None:
         try:
             changed = changed_files(root, args.changed or None, float(config.timeout_seconds))
         except ChangedFilesError as error:
@@ -520,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
                 ctx, config, args.category, changed, args.isolated_imports, args.probes, preview=True
             )
             plan = preview(tasks, missing, changed, args.history)
+            if selection:
+                plan["incremental"] = {"base": selection.base, "reason": selection.reason}
             if config.organization_policy:
                 plan["organizationPolicy"] = config.organization_policy
             _emit(reporters.render_json(plan) if args.format == "json" else render_preview(plan), args.output)
@@ -537,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
             changed=changed,
             isolated_imports=args.isolated_imports,
             probes=args.probes,
-            base=args.changed or None,
+            base=config.coverage_base,
             provenance=args.format == "json" or args.record or args.dashboard,
             cache=args.cache,
             verify_previous=args.write_baseline or args.prune_baseline,
@@ -574,7 +604,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.format == "json":
-        text = reporters.render_json(run.to_dict(only_new=args.only_new))
+        payload = run.to_dict(only_new=args.only_new)
+        if selection:
+            payload["inputs"]["incremental"] = {"base": selection.base, "reason": selection.reason}
+        text = reporters.render_json(payload)
     elif args.format == "sarif":
         text = reporters.render_sarif(run, only_new=args.only_new)
     elif args.format == "github":
@@ -594,6 +627,8 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     if args.output is not None and args.format != "text":
         print_diagnostic(reporters.render_check(run, paint, details=False, only_new=args.only_new), file=sys.stderr)
+    if selection and run.exit_code == 0 and run.results and any(r.executed for r in run.results):
+        selection.record(root)
     return run.exit_code
 
 

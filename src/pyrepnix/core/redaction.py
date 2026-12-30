@@ -41,7 +41,11 @@ def _environment_secrets() -> list[str]:
 
 def redact_text(text: str) -> str:
     """Redact common credential forms and recognizably named environment secrets."""
-    for value in _environment_secrets():
+    return _text(text, _environment_secrets())
+
+
+def _text(text: str, secrets: list[str]) -> str:
+    for value in secrets:
         text = text.replace(value, REDACTED)
     text = _URL.sub(r"\1[REDACTED]@", text)
     text = _BEARER.sub(r"\1[REDACTED]", text)
@@ -60,25 +64,33 @@ def redact_text(text: str) -> str:
 
 def redact_argv(args: list[str]) -> list[str]:
     """Sanitize command arguments while preserving argument boundaries."""
+    return _argv(args, _environment_secrets())
+
+
+def _argv(args: list[str], secrets: list[str]) -> list[str]:
     redacted = []
     previous_secret = False
     for arg in args:
-        redacted.append(REDACTED if previous_secret else redact_text(arg))
+        redacted.append(REDACTED if previous_secret else _text(arg, secrets))
         previous_secret = arg.startswith("--") and "=" not in arg and _secret_key(arg[2:])
     return redacted
 
 
 def redact_data(data: Any) -> Any:
     """Return a sanitized copy ready for serialization; preserve ordinary scalar values."""
+    return _data(data, _environment_secrets())
+
+
+def _data(data: Any, secrets: list[str]) -> Any:
     if isinstance(data, str):
-        return redact_text(data)
+        return _text(data, secrets)
     if isinstance(data, Mapping):
         return {
-            redact_text(str(key)): REDACTED if _secret_key(str(key)) else redact_data(value)
+            _text(str(key), secrets): REDACTED if _secret_key(str(key)) else _data(value, secrets)
             for key, value in data.items()
         }
     if isinstance(data, (list, tuple)):
         if all(isinstance(value, str) for value in data):
-            return redact_argv(list(data))
-        return [redact_data(value) for value in data]
+            return _argv(list(data), secrets)
+        return [_data(value, secrets) for value in data]
     return data

@@ -88,7 +88,8 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix check <category>` | Run one category, such as `dead-code` or `security`. | No |
 | `pyrepnix check [category] --changed [BASE]` | Check only what changed in git (and since `BASE`). See [Monorepos and workspaces](#monorepos-and-workspaces). | No |
 | `pyrepnix check --plugin NAME` | Run an explicitly selected installed provider alongside the built-ins. | Executes plugin code |
-| `pyrepnix check --cache` | Reuse eligible Ruff, API compatibility and saved benchmark comparison results. | Local cache |
+| `pyrepnix check --incremental` | [Select changes since the last successful clean run](docs/incremental.md) | Local checkpoint |
+| `pyrepnix check --cache` | Reuse eligible Ruff, [Python quality](docs/quality-cache.md), API compatibility and saved benchmark comparison results. | Local cache |
 | `pyrepnix check --record` | Store a full check summary for comparison. | Local history |
 | `pyrepnix check --dashboard` | Browse the current full check alongside previous recordings. | Only with `--record` |
 | `pyrepnix dashboard [--once]` | Browse saved checks without running providers. | No |
@@ -172,7 +173,7 @@ The catalog lives in [`src/pyrepnix/providers/catalog.py`](src/pyrepnix/provider
 
 - [Install a trusted provider plugin](docs/plugins.md) and select it by name with `--plugin` on `audit`, `check` or `categories`. The [example package](examples/provider-plugin/) checks for a README.
 - [Apply an organization policy](docs/organization.md). Use `pyrepnix policy policy.toml service-a service-b` to inspect drift and `pyrepnix check --policy policy.toml` to enforce it.
-- [Schedule dependent checks and reuse results](docs/execution.md). Add `depends-on = ["ruff"]` to a custom check to require a successful lint run first. Use `check --plan` to trace indirect dependencies, cycles and blocked checks. Use `--cache` for repeated local Ruff, static API and saved benchmark comparisons. Baseline writes require fresh results.
+- [Schedule dependent checks and reuse results](docs/execution.md). Add `depends-on = ["ruff"]` to a custom check to require a successful lint run first. Use `check --plan` to trace indirect dependencies, cycles and blocked checks. Use `--cache` for repeated local Ruff, Python quality, static API and saved benchmark comparisons. Baseline writes require fresh results.
 - [Compare public APIs and benchmark results](docs/regressions.md). Configure the source paths and run `pyrepnix snapshot api` on a known-good revision. Run `pyrepnix check api-compatibility` after an edit. For performance, set a reference report and choose either `run = true` to measure the checkout or `report` to compare saved data. Run `pyrepnix check performance`. An explicit request without configured inputs exits 2.
 
 ### Dashboard and historical trends
