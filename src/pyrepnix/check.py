@@ -240,7 +240,10 @@ def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config
             continue
         if len(ctx.scopes) > 1:
             finding.with_scope(task.scope if task.scope is not None else scope_of(finding.file, ctx.scopes))
-            if config.mode(finding.category, finding.scope) == "off":
+            # A live benchmark with no resolvable node ID has no report file.
+            # Never silently discard it when only member scopes enable performance.
+            unscoped_measurement = provider == "performance" and config.performance_run and finding.scope is None
+            if not unscoped_measurement and config.mode(finding.category, finding.scope) == "off":
                 continue
         kept.append(finding)
     outcome.findings = kept

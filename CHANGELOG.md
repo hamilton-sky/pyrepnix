@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 (2026-12-30)
+
+- Reuse static API checks and saved benchmark comparisons with `check --cache`. Changes to source membership, snapshots, reports or thresholds invalidate the relevant entries.
+- Inspect transitive prerequisites, cycles and blocking chains with `check --plan`. Runtime reports trace failed prerequisites.
+- Follow declared local package dependencies with `check tests --changed` to test downstream workspace members.
+- Set `run = true` under `[tool.pyrepnix.performance]` to run pytest-benchmark against a saved reference. Live measurements run separately from other scheduled checks and always execute fresh. Existing report comparisons remain supported.
+
 ## 0.6.0 (2026-12-30)
 
 - Load trusted, installed provider plugins explicitly with `--plugin`. Validate provider declarations and results, and protect baseline findings when plugins are omitted.

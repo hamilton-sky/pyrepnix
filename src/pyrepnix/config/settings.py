@@ -99,6 +99,9 @@ class Config:
     api_baseline: str = ".pyrepnix-api.json"
     performance_baseline: str | None = None
     performance_report: str | None = None
+    performance_run: bool = False
+    performance_benchmark_paths: list[str] = field(default_factory=list)
+    performance_timeout_seconds: int | None = None
     performance_max_regression_percent: float = 10.0
 
     def suite_for(self, file: str) -> ImportSuite:
@@ -221,11 +224,31 @@ def _regressions(config: Config, data: dict[str, Any]) -> None:
             raise ConfigError("api-compatibility.baseline must be a JSON file ending in .json.")
     if "performance" in data:
         perf = _expect(data["performance"], dict, "performance")
-        _check_keys(perf, ("baseline", "report", "max-regression-percent"), "performance")
+        _check_keys(
+            perf,
+            ("baseline", "report", "max-regression-percent", "run", "benchmark-paths", "timeout-seconds"),
+            "performance",
+        )
         config.performance_baseline = _relative_file(perf.get("baseline"), "performance.baseline")
-        config.performance_report = _relative_file(perf.get("report"), "performance.report")
-        if config.performance_report == config.performance_baseline:
-            raise ConfigError("performance.report and performance.baseline must be different files.")
+        config.performance_run = _expect(perf.get("run", False), bool, "performance.run")
+        if config.performance_run:
+            if "report" in perf:
+                raise ConfigError("performance.report cannot be set when performance.run is true.")
+            paths = _expect(perf.get("benchmark-paths", []), list, "performance.benchmark-paths")
+            config.performance_benchmark_paths = [_relative_file(path, "performance.benchmark-paths") for path in paths]
+            if "timeout-seconds" in perf:
+                timeout = _expect(perf["timeout-seconds"], int, "performance.timeout-seconds")
+                if timeout < 1:
+                    raise ConfigError("performance.timeout-seconds must be positive.")
+                config.performance_timeout_seconds = timeout
+        else:
+            if "benchmark-paths" in perf or "timeout-seconds" in perf:
+                raise ConfigError(
+                    "performance.benchmark-paths and performance.timeout-seconds require performance.run."
+                )
+            config.performance_report = _relative_file(perf.get("report"), "performance.report")
+            if config.performance_report == config.performance_baseline:
+                raise ConfigError("performance.report and performance.baseline must be different files.")
         limit = perf.get("max-regression-percent", 10.0)
         if type(limit) not in (float, int) or limit < 0 or limit > 1e308 or not math.isfinite(limit):
             raise ConfigError("performance.max-regression-percent needs a finite nonnegative percentage.")

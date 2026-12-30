@@ -180,3 +180,102 @@ def test_cache_declines_custom_git_ignore_configuration(native_repo):
     assert _run(root).cache_hits == 0
     global_ignore.write_text("", encoding="utf-8")
     assert _run(root).cache_hits == 0
+
+
+@pytest.fixture
+def regression_repo(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (root / "pkg").mkdir()
+    (root / "pkg" / "__init__.py").write_text("def public(x): pass\n")
+    return root
+
+
+def _regression_run(root, category, config):
+    return run_check(detect_repository(root), config, category, cache=True, provenance=False)
+
+
+def test_static_api_cache_tracks_sources_snapshot_and_package_names(regression_repo):
+    from pyrepnix.providers.regressions import write_api_snapshot
+
+    root = regression_repo
+    config = Config(api_paths=["pkg"])
+    write_api_snapshot(root, config, overwrite=False)
+
+    def run():
+        return _regression_run(root, "api-compatibility", config)
+
+    first = run()
+    assert first.exit_code == 0 and first.results[0].executed
+    second = run()
+    assert second.cache_hits == 1 and not second.results[0].executed
+    assert second.results[0].message == first.results[0].message
+    (root / "README.md").write_text("Unrelated change")
+    assert run().cache_hits == 1
+    source = root / "pkg" / "__init__.py"
+    source.write_text("def public(): pass\n")
+    assert run().exit_code == 1
+    failed = run()
+    assert failed.exit_code == 1 and failed.cache_hits == 1
+    write_api_snapshot(root, config, overwrite=True)
+    assert run().cache_hits == 0
+    assert run().exit_code == 0
+    (root / "pkg" / "extra.py").write_text("def another(): pass\n")
+    assert run().cache_hits == 0
+    assert run().cache_hits == 1
+    source.unlink()
+    assert run().cache_hits == 0
+
+
+def test_compare_only_cache_tracks_inputs_and_threshold(regression_repo):
+    root = regression_repo
+    config = Config(performance_baseline="before.json", performance_report="after.json")
+
+    def measurement(filename, mean):
+        (root / filename).write_text(json.dumps({"benchmarks": [{"name": "case", "stats": {"mean": mean}}]}))
+
+    def run():
+        return _regression_run(root, "performance", config)
+
+    measurement("before.json", 1.0)
+    measurement("after.json", 1.5)
+    first = run()
+    assert first.exit_code == 1 and first.cache_hits == 0
+    hit = run()
+    assert hit.cache_hits == 1 and hit.results[0].findings == first.results[0].findings
+    (root / "pkg" / "__init__.py").write_text("changed = True\n")
+    assert run().cache_hits == 1
+    config.performance_max_regression_percent = 100.0
+    assert run().cache_hits == 0
+    assert run().exit_code == 0 and run().cache_hits == 1
+    measurement("before.json", 0.1)
+    assert run().cache_hits == 0
+    assert run().exit_code == 1
+    measurement("after.json", 0.1)
+    assert run().cache_hits == 0
+    assert run().exit_code == 0
+    (root / "after.json").write_text("{}")
+    assert run().exit_code == 2 and run().cache_hits == 0
+
+
+def test_static_comparison_cache_bypasses_symlinks(regression_repo):
+    root = regression_repo
+    config = Config(performance_baseline="before.json", performance_report="after.json")
+    data = json.dumps({"benchmarks": [{"name": "case", "stats": {"mean": 1.0}}]})
+    (root / "before.json").write_text(data)
+    (root / "data.json").write_text(data)
+    (root / "after.json").symlink_to(root / "data.json")
+    for _ in range(2):
+        result = _regression_run(root, "performance", config)
+        assert result.exit_code == 0 and result.cache_hits == 0
+
+
+def test_execution_mode_bypasses_result_cache(regression_repo):
+    from pyrepnix.planning import Task
+    from pyrepnix.providers.catalog import PROVIDERS_BY_ID
+    from pyrepnix.result_cache import eligible
+
+    task = Task("performance", "Benchmark", ("performance",), PROVIDERS_BY_ID["performance"], [])
+    assert eligible(task, Config())
+    assert not eligible(task, Config(performance_run=True))

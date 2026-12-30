@@ -56,7 +56,7 @@ REASONS = {
     "api-compatibility": (
         "Configure [tool.pyrepnix.api-compatibility] paths and save a baseline with pyrepnix snapshot api."
     ),
-    "performance": "Configure [tool.pyrepnix.performance] baseline and report paths to compare benchmark results.",
+    "performance": "Configure [tool.pyrepnix.performance] with a baseline and either a report or run = true.",
 }
 
 

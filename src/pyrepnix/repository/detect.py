@@ -47,7 +47,7 @@ def normalize_name(name: str) -> str:
 
 def requirement_name(spec: str) -> str | None:
     spec = spec.strip()
-    if not spec or spec.startswith(("#", "-", "git+", "http")):
+    if not spec or spec.startswith(("#", "-", "git+", "http://", "https://")):
         return None
     match = REQ_NAME.match(spec)
     return normalize_name(match.group(1)) if match else None
@@ -116,7 +116,7 @@ def _walk(root: Path) -> list[str]:
     return found
 
 
-def _collect_dependencies(root: Path, pyproject: dict[str, Any], files: list[str]) -> dict[str, list[str]]:
+def collect_dependencies(root: Path, pyproject: dict[str, Any], files: list[str]) -> dict[str, list[str]]:
     deps: dict[str, list[str]] = {}
 
     def add(spec: str, origin: str) -> None:
@@ -229,7 +229,7 @@ def detect_repository(root: Path) -> RepositoryContext:
         except (TOMLDecodeError, UnicodeDecodeError, OSError) as error:
             diagnostics.append(f"pyproject.toml could not be parsed: {error}")
     tool = pyproject.get("tool", {}) if isinstance(pyproject.get("tool"), dict) else {}
-    deps = _collect_dependencies(root, pyproject, files)
+    deps = collect_dependencies(root, pyproject, files)
     manager, evidence = _env_manager(root, file_set, tool)
     test_files: list[str] = []
     source_files: list[str] = []

@@ -121,6 +121,8 @@ class HealthResult:
     blocked_by: tuple[str, ...] = ()
     cache_hit: bool = False
     cached_duration_ms: int | None = None
+    blocked_kind: str | None = None
+    dependency_chains: tuple[tuple[str, ...], ...] = ()
 
     @property
     def incomplete(self) -> bool:
@@ -179,6 +181,10 @@ class HealthResult:
             data["dependsOn"] = list(self.depends_on)
         if self.blocked_by:
             data["blockedBy"] = list(self.blocked_by)
+        if self.blocked_kind:
+            data["blockedKind"] = self.blocked_kind
+        if self.dependency_chains:
+            data["dependencyChains"] = [list(chain) for chain in self.dependency_chains]
         if self.cache_hit:
             data["cacheHit"] = True
             data["cachedDurationMs"] = self.cached_duration_ms

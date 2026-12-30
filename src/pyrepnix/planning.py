@@ -16,7 +16,7 @@ from pyrepnix.providers.imports import ISOLATED_IMPORTS, directory_error, select
 from pyrepnix.providers.probes import plan_probe
 from pyrepnix.providers.testing import hypothesis_scopes
 from pyrepnix.repository.detect import RepositoryContext
-from pyrepnix.repository.scopes import scope_of
+from pyrepnix.repository.impact import scope_impact
 
 ROOT_CONFIG_FILES = frozenset(
     {
@@ -78,6 +78,7 @@ class Task:
     tests: Task | None = None
     """The pytest task whose run this coverage task shares (one suite run, two results)."""
     require_property: bool = False
+    exclusive: bool = False
 
     @property
     def category(self) -> str:
@@ -203,10 +204,10 @@ def plan_tasks(
     expanded = expanded_by(changed)
     narrow = changed is not None and not expanded
     kept: list[str] = []
-    affected: set[str | None] | None = None
+    affected: dict[str, str] | None = None
     if changed is not None and narrow:
         kept = sorted(p for p in changed if ctx.has_file(p))
-        affected = {".", *(scope_of(p, ctx.scopes) for p in changed)}
+        affected = scope_impact(ctx, changed)
     scoped_tests: dict[str, set[str]] = {"tests": set(), "property-testing": set()}
     wanted: frozenset[str] | None = None if only is None else frozenset([only] if isinstance(only, str) else only)
     tasks: list[Task] = []
@@ -273,6 +274,8 @@ def plan_tasks(
                 reason = f"full check because {', '.join(expanded)} changed" if expanded else "matching changed files"
             else:
                 reason = "whole-project check"
+        if provider.id == "performance" and config.performance_run:
+            reason = "run pytest-benchmark and compare with baseline"
         if workspace and provider.id == "pytest":
             for scope in ctx.scopes:
                 scope_categories = tuple(c for c in categories if scope.path in scoped_tests[c])
@@ -288,7 +291,7 @@ def plan_tasks(
                         unavailable=unavailable,
                         scope=scope.path,
                         configured=detection.configured,
-                        reason=("root or affected scope" if narrow else reason),
+                        reason=affected[scope.path] if affected is not None else reason,
                         require_property="property-testing" in scope_categories
                         and (wanted is not None or config.mode("property-testing", scope.path) == "required"),
                     )
@@ -303,6 +306,7 @@ def plan_tasks(
             unavailable=unavailable,
             configured=detection.configured,
             reason=reason,
+            exclusive=provider.id == "performance" and config.performance_run,
             require_property=provider.id == "pytest"
             and "property-testing" in categories
             and (wanted is not None or any(config.mode("property-testing", path) == "required" for path in paths)),

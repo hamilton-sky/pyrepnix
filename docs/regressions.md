@@ -75,7 +75,35 @@ PyRepnix compares the `stats.mean` (seconds) of each benchmark in the reference 
 pyrepnix check performance
 ```
 
-Run the benchmark suite before invoking the check, including in CI. Keep the reference report separate from the current report and update it only after reviewing the new measurements. The findings describe the affected benchmark, reference and current mean time, and configured limit.
+In compare-only mode, run the benchmark suite before invoking the check, including in CI. Keep the reference report separate from the current report and update it only after reviewing the new measurements. The findings describe the affected benchmark, reference and current mean time, and configured limit.
+
+### Automatic benchmark execution
+
+To have PyRepnix measure the current checkout during the performance check, install pytest and pytest-benchmark in your project's environment and opt in explicitly.
+
+```toml
+[tool.pyrepnix.performance]
+baseline = "benchmarks/reference.json"
+run = true
+benchmark-paths = ["tests/benchmarks"]
+timeout-seconds = 300
+max-regression-percent = 10.0
+```
+
+Create the reference on a known-good revision with the same paths and environment. For the example above, run the following commands from the project root.
+
+```sh
+mkdir -p benchmarks
+pytest tests/benchmarks --benchmark-only --benchmark-json=benchmarks/reference.json
+pyrepnix check performance --plan
+pyrepnix check performance
+```
+
+Omit the `report` setting in this mode. PyRepnix resolves pytest using the project environment and runs it with `--benchmark-only`, writing fresh JSON and benchmark storage in a private temporary directory. The reference file is read before collecting benchmarks and is never a report destination. Each check runs the suite again. PyRepnix waits for other scheduled work to finish and runs the measurement alone. The JSON plan marks it with `exclusive: true`. Use only trusted projects because collection and execution run project code. `audit` and `check --plan` do not execute benchmarks.
+
+A full check can also collect benchmark tests as part of the regular pytest suite. Use `pyrepnix check performance` to run only the measurement. In workspaces, a live finding with a recognizable pytest file path inherits that file’s scope. Unresolved benchmark names remain visible when any scope enables performance.
+
+The optional `benchmark-paths` array selects repository-relative files or directories. If omitted, pytest discovers tests using its normal discovery settings. PyRepnix clears pytest's environment and configuration `addopts` for this invocation to avoid unintended extra report destinations. The optional positive `timeout-seconds` overrides the general execution timeout. A missing executable or plugin, timeout, unsuccessful pytest exit, invalid report, or missing reference benchmark results in a check error. Run `pyrepnix check performance` on a quiet machine for consistent measurements.
 
 ## Exit codes
 

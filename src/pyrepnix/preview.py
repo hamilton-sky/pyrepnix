@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from pyrepnix.check import Task, expanded_by
-from pyrepnix.scheduler import dependency_plan
+from pyrepnix.scheduler import dependency_plan, task_label
 
 Key = tuple[str, str, bool]
 
@@ -65,9 +65,17 @@ def preview(
                     "available": not part.unavailable,
                     "unavailable": part.unavailable,
                     "skipped": bool(part.skip),
+                    "exclusive": task.exclusive,
                     "dependsOn": list(part.depends_on),
                     "dependencyTasks": sorted({tasks[parent].id for parent in schedule.dependencies[index]}),
+                    "transitiveDependencyTasks": sorted(
+                        {task_label(tasks[parent]) for parent in schedule.transitive[index]}
+                    ),
+                    "dependencyCycle": sorted({task_label(tasks[parent]) for parent in schedule.cycles.get(index, ())}),
                     "blockedReason": block.reason if block else None,
+                    "blockedKind": block.kind if block else None,
+                    "blockedBy": list(block.by) if block else [],
+                    "dependencyChains": [list(chain) for chain in block.chains] if block else [],
                     "estimatedDurationMs": 0 if part.skip else None if part.unavailable or block else estimate,
                 }
             )
@@ -95,6 +103,12 @@ def render_preview(plan: dict[str, Any]) -> str:
         lines.append(f"  {row['provider']} [{row['scope']}]{paths}  {row['reason']}  {estimate}")
         if row["dependsOn"]:
             lines.append(f"    Depends on {', '.join(row['dependsOn'])}")
+        if row["transitiveDependencyTasks"]:
+            lines.append(f"    All prerequisites {', '.join(row['transitiveDependencyTasks'])}")
+        if row["dependencyCycle"]:
+            lines.append(f"    Cycle members {', '.join(row['dependencyCycle'])}")
+        for chain in row["dependencyChains"]:
+            lines.append(f"    Blocked chain {' -> '.join(chain)}")
         if "importSuite" in row:
             lines.append(f"    Suite {row['importSuite']}  cwd {row['importCwd']}  search {row['importPath']}")
             for folder, modules in row["candidatePaths"].items():

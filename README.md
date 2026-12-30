@@ -63,7 +63,7 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix check <category>` | Run one category, such as `dead-code` or `security`. | No |
 | `pyrepnix check [category] --changed [BASE]` | Check only what changed in git (and since `BASE`). See [Monorepos and workspaces](#monorepos-and-workspaces). | No |
 | `pyrepnix check --plugin NAME` | Run an explicitly selected installed provider alongside the built-ins. | Executes plugin code |
-| `pyrepnix check --cache` | Reuse eligible Ruff lint and format results. | Local cache |
+| `pyrepnix check --cache` | Reuse eligible Ruff, API compatibility and saved benchmark comparison results. | Local cache |
 | `pyrepnix check --record` | Store a full check summary for comparison. | Local history |
 | `pyrepnix check --dashboard` | Browse the current full check alongside previous recordings. | Only with `--record` |
 | `pyrepnix dashboard [--once]` | Browse saved checks without running providers. | No |
@@ -127,7 +127,7 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | `code-security` | Source code security | Bandit, Semgrep (with your `.semgrep.yml`) |
 | `property-testing` | Property-based testing | Hypothesis (runs inside pytest) |
 | `api-compatibility` | Breaking public API changes | Static Python signature comparison |
-| `performance` | Benchmark slowdowns | Comparison of pytest-benchmark JSON reports |
+| `performance` | Benchmark slowdowns | Run pytest-benchmark or compare saved JSON reports |
 | `architecture` | Import boundaries | Import Linter |
 | `secrets` | Committed credentials | Gitleaks |
 | `licenses` | License policy | pip-licenses (with your allow/deny lists) |
@@ -143,8 +143,8 @@ The catalog lives in [`src/pyrepnix/providers/catalog.py`](src/pyrepnix/provider
 ## Extensions and regression checks
 
 - [Install a trusted provider plugin](docs/plugins.md) and select it by name with `--plugin` on `audit`, `check` or `categories`. The [example package](examples/provider-plugin/) checks for a README.
-- [Schedule dependent checks and reuse results](docs/execution.md). Add `depends-on = ["ruff"]` to a custom check to require a successful lint run first. Use `check --plan` to find missing dependencies or cycles. Use `--cache` for repeated local Ruff checks. Baseline writes require fresh results.
-- [Compare public APIs and benchmark results](docs/regressions.md). Configure the source paths and run `pyrepnix snapshot api` on a known-good revision. Run `pyrepnix check api-compatibility` after an edit. For performance, supply separate reference and current benchmark reports, then run `pyrepnix check performance`. An explicit request without configured inputs exits 2.
+- [Schedule dependent checks and reuse results](docs/execution.md). Add `depends-on = ["ruff"]` to a custom check to require a successful lint run first. Use `check --plan` to trace indirect dependencies, cycles and blocked checks. Use `--cache` for repeated local Ruff, static API and saved benchmark comparisons. Baseline writes require fresh results.
+- [Compare public APIs and benchmark results](docs/regressions.md). Configure the source paths and run `pyrepnix snapshot api` on a known-good revision. Run `pyrepnix check api-compatibility` after an edit. For performance, set a reference report and choose either `run = true` to measure the checkout or `report` to compare saved data. Run `pyrepnix check performance`. An explicit request without configured inputs exits 2.
 
 ### Dashboard and historical trends
 
@@ -330,11 +330,11 @@ In `pyrepnix.toml`, write `[scopes."packages/a"]`. `off` drops that category's f
 
 ### Check only what changed
 
-`pyrepnix check --changed` takes the changed files from git: unstaged, staged and untracked files (not ignored ones). With `pyrepnix check --changed origin/main`, it adds the files changed in `origin/main...HEAD`. Deleted files and files pyrepnix does not walk are left out.
+`pyrepnix check --changed` takes the changed files from git: unstaged, staged and untracked files (not ignored ones). With `pyrepnix check --changed origin/main`, it adds the files changed in `origin/main...HEAD`. File-level tools receive only existing files in the repository inventory. Deletions can still select workspace tests.
 
 - Ruff, Ruff formatter, Black and isort get the changed `.py` and `.pyi` files instead of `.`. Ruff and Ruff formatter also get `--force-exclude` and isort `--filter-files`, so your configured excludes still apply. Bandit gets the changed `.py` source files (not test files). codespell gets every changed file.
 - A provider with no matching changed file is `skipped`, with a message saying so.
-- pytest runs in `.` and in every scope that holds a changed file.
+- pytest runs in `.`, in changed scopes and in workspaces that depend on them directly or indirectly. For example, if `web` requires `client` and `client` requires `core`, editing `core` selects all three test suites. Use `pyrepnix check tests --changed --plan` to see why each was selected. The analysis matches declared package names in the current workspace metadata. It includes optional dependencies and groups regardless of markers. Run a full check for undeclared imports, package renames or removed members.
 - If a root config file changed (`pyproject.toml`, `uv.lock`, `poetry.lock`, `pdm.lock`, `setup.cfg`, `tox.ini`, `ruff.toml`, `.ruff.toml`, `mypy.ini`, `pyrepnix.toml`, `.pre-commit-config.yaml`), every scope is affected and the file-level providers above run on the whole tree, as without `--changed`.
 - Whole-program providers (mypy, pip-audit, deptry, vulture, coverage and all others) run as without `--changed`. Baselines are read as usual.
 - It exits `2`, running nothing, outside a git work tree, when git cannot start, when `BASE` starts with `-` or is not a commit, and when combined with `--write-baseline` or `--prune-baseline` (a partial run must not rewrite reviewed entries).

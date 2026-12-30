@@ -28,11 +28,15 @@ REGRESSION_PROVIDERS = (
         category=PERFORMANCE_ID,
         packages=(),
         binary=None,
-        description="Compares measured benchmark means against reference results and a percentage limit.",
+        description="Compares saved or fresh benchmark means against a reference and percentage limit.",
         docs="https://github.com/hamilton-sky/pyrepnix/blob/main/docs/regressions.md",
         run=_performance_check,
-        configured_check=lambda ctx, config: bool(config.performance_baseline or config.performance_report),
-        applies_by_config=lambda config: bool(config.performance_baseline or config.performance_report),
+        configured_check=lambda ctx, config: bool(
+            config.performance_baseline or config.performance_report or config.performance_run
+        ),
+        applies_by_config=lambda config: bool(
+            config.performance_baseline or config.performance_report or config.performance_run
+        ),
         priority="advanced",
     ),
 )

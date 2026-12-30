@@ -75,7 +75,7 @@ def _walked_members(files: list[str]) -> list[str]:
 def _name(folder: Path, fallback: str) -> str:
     try:
         name = load_toml(folder / "pyproject.toml").get("project", {}).get("name")
-    except (TOMLDecodeError, OSError, AttributeError):
+    except (TOMLDecodeError, UnicodeDecodeError, OSError, AttributeError):
         return fallback
     return name if isinstance(name, str) and name else fallback
 

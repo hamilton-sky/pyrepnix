@@ -1,4 +1,4 @@
-"""Conservative, opt-in local result reuse for deterministic built-in Ruff checks."""
+"""Conservative, opt-in local result reuse for deterministic built-in checks."""
 
 from __future__ import annotations
 
@@ -19,16 +19,20 @@ from pyrepnix import __version__
 from pyrepnix.config.settings import Config
 from pyrepnix.core.models import SEVERITY_ORDER, Finding, HealthResult
 from pyrepnix.planning import Task
+from pyrepnix.providers.api_compatibility import API_ID, _sources
 from pyrepnix.providers.catalog import PROVIDERS_BY_ID
+from pyrepnix.providers.performance import PERFORMANCE_ID
+from pyrepnix.providers.regression_data import RegressionError, inside
 from pyrepnix.providers.targets import ruff_targets
 from pyrepnix.repository.detect import MAX_FILES, RepositoryContext
 from pyrepnix.repository.toml import load_toml
 from pyrepnix.runners.command import run_command
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 MAX_INPUT_BYTES = 128 * 1024 * 1024
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
 ELIGIBLE = frozenset({"ruff", "ruff-format"})
+STATIC = frozenset({API_ID, PERFORMANCE_ID})
 # These are Ruff's default excluded directories. If the configuration replaces its
 # default excludes or a target explicitly enters one of them, reuse is disabled.
 IGNORED = frozenset({".git", ".venv", ".ruff_cache", ".mypy_cache", ".pytest_cache"})
@@ -59,17 +63,18 @@ def _cache_directory(root: Path) -> Path:
     return directory
 
 
-def eligible(task: Task) -> bool:
+def eligible(task: Task, config: Config | None = None) -> bool:
     if not (
-        task.id in ELIGIBLE
+        task.provider is not None
         and task.provider is PROVIDERS_BY_ID.get(task.id)
         and not task.skip
         and not task.unavailable
         and task.tests is None
-        and task.command is not None
-        and len(task.command) == 1
-        and Path(task.command[0]).is_absolute()
     ):
+        return False
+    if task.id in STATIC:
+        return config is not None and task.command == [] and (task.id != PERFORMANCE_ID or not config.performance_run)
+    if task.id not in ELIGIBLE or not task.command or len(task.command) != 1 or not Path(task.command[0]).is_absolute():
         return False
     try:
         assert task.command
@@ -215,7 +220,76 @@ def _external_inputs(snapshot: _Snapshot, root: Path) -> None:
         snapshot.optional(path)
 
 
+def _static_path(root: Path, relative: str) -> Path:
+    path = inside(root, relative)
+    for component in (path, *path.parents):
+        if component == root:
+            break
+        if component.is_symlink():
+            raise ValueError("symlinked static input")
+    return path
+
+
+def _static_file(snapshot: _Snapshot, root: Path, relative: str) -> Path:
+    path = _static_path(root, relative)
+    snapshot.file(path, relative)
+    return path
+
+
+def _static_inputs(task: Task, ctx: RepositoryContext, config: Config) -> dict[str, Any]:
+    snapshot = _Snapshot()
+    root = ctx.root
+    if task.id == API_ID:
+        _static_file(snapshot, root, config.api_baseline)
+        for relative in config.api_paths:
+            _static_path(root, relative)
+        # The provider's own discovery determines module names and source membership.
+        # Names reflect package boundaries, including ancestor __init__.py presence.
+        for name, path in sorted(_sources(root, config.api_paths, allow_missing=True).items()):
+            _static_file(snapshot, root, path.relative_to(root).as_posix())
+            snapshot.entries.append((name, path.relative_to(root).as_posix()))
+        settings: dict[str, Any] = {"paths": config.api_paths, "baseline": config.api_baseline}
+    else:
+        if not config.performance_baseline or not config.performance_report:
+            raise ValueError("missing comparison inputs")
+        baseline = _static_file(snapshot, root, config.performance_baseline)
+        report = _static_file(snapshot, root, config.performance_report)
+        if baseline.samefile(report):
+            raise ValueError("performance inputs alias each other")
+        settings = {
+            "baseline": config.performance_baseline,
+            "report": config.performance_report,
+            "maximum": config.performance_max_regression_percent,
+        }
+    return {"entries": snapshot.entries, "settings": settings}
+
+
 def _fingerprint(task: Task, ctx: RepositoryContext, config: Config) -> str | None:
+    if task.id in STATIC:
+        try:
+            return _sha(
+                {
+                    "schema": CACHE_VERSION,
+                    "version": __version__,
+                    "python": [platform.python_implementation(), platform.python_version()],
+                    "root": str(ctx.root),
+                    "provider": task.id,
+                    "scope": task.scope,
+                    "scopes": [scope.path for scope in ctx.scopes],
+                    "categories": task.categories,
+                    "paths": task.paths,
+                    "categoryModes": config.category_modes,
+                    "scopeModes": config.scope_modes,
+                    "severityThreshold": config.severity_threshold,
+                    "inputs": _static_inputs(task, ctx, config),
+                }
+            )
+        except (RegressionError, OSError, ValueError, RuntimeError, TypeError):
+            return None
+    return _ruff_fingerprint(task, ctx, config)
+
+
+def _ruff_fingerprint(task: Task, ctx: RepositoryContext, config: Config) -> str | None:
     try:
         assert task.command
         executable = Path(task.command[0]).resolve(strict=True)
@@ -258,6 +332,7 @@ def _fingerprint(task: Task, ctx: RepositoryContext, config: Config) -> str | No
                 "command": task.command,
                 "targets": targets,
                 "scope": task.scope,
+                "scopes": [scope.path for scope in ctx.scopes],
                 "categories": task.categories,
                 "paths": task.paths,
                 "config": {
@@ -324,14 +399,17 @@ def _read(path: Path, key: str, task: Task, config: Config) -> HealthResult | No
             )
         )
         command, duration = payload.get("command"), payload.get("durationMs")
-        if (
-            status != expected
-            or not isinstance(command, list)
-            or not all(isinstance(part, str) for part in command)
-            or command[:1] != task.command
-            or type(duration) is not int
-            or duration < 0
-        ):
+        message = payload.get("message")
+        if task.id in STATIC:
+            valid_command = command is None and isinstance(message, str)
+        else:
+            valid_command = (
+                isinstance(command, list)
+                and all(isinstance(part, str) for part in command)
+                and command[:1] == task.command
+                and message is None
+            )
+        if status != expected or not valid_command or type(duration) is not int or duration < 0:
             return None
         return HealthResult(
             task.id,
@@ -339,15 +417,17 @@ def _read(path: Path, key: str, task: Task, config: Config) -> HealthResult | No
             task.category,
             status,
             findings=findings,
+            message=message,
             command=command,
             scope=task.scope,
             configured=task.configured,
             executed=False,
             reason=task.reason,
             paths=task.paths,
-            commands=[command],
+            commands=[command] if command else [],
             tool_version=task.version,
             diagnostic=task.diagnostic,
+            depends_on=task.depends_on,
             cache_hit=True,
             cached_duration_ms=duration,
         )
@@ -356,12 +436,18 @@ def _read(path: Path, key: str, task: Task, config: Config) -> HealthResult | No
 
 
 def _write(path: Path, key: str, result: HealthResult) -> None:
-    if result.status not in ("pass", "warn", "fail") or result.message or not result.executed or not result.command:
+    if result.status not in ("pass", "warn", "fail") or not result.executed:
+        return
+    if result.provider in STATIC:
+        if result.command is not None or result.commands or not isinstance(result.message, str):
+            return
+    elif result.message or not result.command:
         return
     payload = {
         "status": result.status,
         "findings": [asdict(finding) for finding in result.findings],
         "command": result.command,
+        "message": result.message,
         "durationMs": result.duration_ms,
     }
     temporary: Path | None = None
@@ -385,7 +471,7 @@ def _write(path: Path, key: str, result: HealthResult) -> None:
 def cached_execution(
     task: Task, ctx: RepositoryContext, config: Config, execute: Callable[[], list[HealthResult]]
 ) -> list[HealthResult]:
-    if not eligible(task):
+    if not eligible(task, config):
         return execute()
     try:
         directory = _cache_directory(ctx.root)
