@@ -70,7 +70,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # Keep Arm coverage on PRs and use the independent Intel pool for release builds.
+        os:
+          - windows-latest
+          - ${{ github.event_name == 'pull_request' && 'macos-latest' || 'macos-15-intel' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
