@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 (2026-12-30)
+
+- Expand the read-only release gate from six to 60 pinned Python repositories. Check repository detection, active providers, workspace scopes, execution plans, setup previews and checkout cleanliness.
+- List revisions offline or select individual repositories. Run up to four checks concurrently, retry transient fetch failures and report every failed project.
+- These checks exercise PyRepnix against real source trees without installing their dependencies or executing their tests.
+
 ## 1.0.1 (2026-12-30)
 
 - Verify scoped pytest execution against observed test paths, including Hypothesis checks under strict verification.

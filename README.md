@@ -434,7 +434,7 @@ uv run pyrepnix check      # pyrepnix checks itself
 
 ### Compatibility checks
 
-With pyrepnix installed in the active environment, run `python scripts/check_integrity.py` with pytest and Hypothesis installed to reproduce the test and baseline checks. Run `python scripts/compatibility.py` with Git and network access to check pinned FastAPI, Django, Flask, Requests, Pydantic and Click revisions. The [weekly workflow](.github/workflows/compatibility.yml) runs audit and setup previews, checks detected providers, scopes and environment managers, and verifies each checkout stays clean. It does not install upstream dependencies or run their test suites.
+With pyrepnix installed in the active environment, run `python scripts/check_integrity.py` with pytest and Hypothesis installed to reproduce the test and baseline checks. The [compatibility matrix](docs/compatibility.md) checks 60 pinned Python repositories every week and before publication. Run `python scripts/compatibility.py --list` to see the exact commits, or `python scripts/compatibility.py --project django/django` to exercise one checkout.
 
 ## Credits
 

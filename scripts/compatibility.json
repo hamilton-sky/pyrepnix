@@ -1,0 +1,771 @@
+[
+  {
+    "repository": "fastapi/fastapi",
+    "revision": "a9b888c8782b3b55113fabda9f56534857a81a05",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "mypy",
+      "pytest",
+      "ruff"
+    ]
+  },
+  {
+    "repository": "django/django",
+    "revision": "f0c5318930dc1e3ec43fbba909c98e943210189c",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "unittest"
+    ]
+  },
+  {
+    "repository": "pallets/flask",
+    "revision": "49943b5a94413a530761350f04e896f76e8d620e",
+    "manager": "uv",
+    "scopes": 4,
+    "requiredActive": [
+      "pytest",
+      "ruff"
+    ]
+  },
+  {
+    "repository": "psf/requests",
+    "revision": "c184a0aa7339f34552864ca8adcd1b9b5191e9ea",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "pytest"
+    ]
+  },
+  {
+    "repository": "pydantic/pydantic",
+    "revision": "46d5cfee040fbf054d1cf761dc834b7c70bcdfbb",
+    "manager": "uv",
+    "scopes": 2,
+    "requiredActive": [
+      "mypy",
+      "pytest"
+    ]
+  },
+  {
+    "repository": "pallets/click",
+    "revision": "fb0a8e1a6283e5267478120a6cc0a01909fff3b0",
+    "manager": "uv",
+    "scopes": 11,
+    "requiredActive": [
+      "pytest",
+      "ruff"
+    ]
+  },
+  {
+    "repository": "pallets/itsdangerous",
+    "revision": "672971d66a2ef9f85151e53283113f33d642dabd",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "mypy",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "pallets/markupsafe",
+    "revision": "4e111271b1494995708a9e878a10829b5e10c7ba",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "mypy",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "pallets/jinja",
+    "revision": "b09c8735acaa4c2672efd24a254c417c161c0ded",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "mypy",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "pallets/werkzeug",
+    "revision": "8c997aa1b7b7ebdf837be46896f26e1ac5d57ef9",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "mypy",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "pallets-eco/flask-sqlalchemy",
+    "revision": "80ac6ef26bd12a6b5472a494d541a7d2442a38a4",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "mypy",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "pallets-eco/flask-wtf",
+    "revision": "a69cdabcb5917e6f76440a53ca24c4263737e380",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pypa/build",
+    "revision": "fae8b9aa9f44c900f98f257afb8775bacee34497",
+    "manager": "uv",
+    "scopes": 16,
+    "requiredActive": [
+      "coverage",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pypa/packaging",
+    "revision": "914ad35fce39be11e4c997aea03cfb57537f60aa",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "hypothesis",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pypa/installer",
+    "revision": "d8b9c446604811a3e3e3b2eec6d0223f51cd867a",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "publish-workflow",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "psf/black",
+    "revision": "fc02696633276812776c32b95fa29794f3273d73",
+    "manager": "uv",
+    "scopes": 3,
+    "requiredActive": [
+      "coverage",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pypa/wheel",
+    "revision": "f5ccd6db79dd9f1de9497ddb72bc022583a5c51c",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pypa/twine",
+    "revision": "ecad921d4a44091bf01d5b9ec8833d51bfdf58eb",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "publish-workflow",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pypa/flit",
+    "revision": "98db9ce28f770ba0d1beece09de3381d5004cb64",
+    "manager": "pip",
+    "scopes": 19,
+    "requiredActive": [
+      "coverage",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pypa/setuptools",
+    "revision": "049ae8e3083514378aedb352a2017fbc306bd126",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "pypa/virtualenv",
+    "revision": "63129fe2c1a9afa0d84cca0aa991a803ff9d19ce",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "hypothesis",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "pypa/pipx",
+    "revision": "0804e40807c333b5fac3a3432747054ae26eed91",
+    "manager": "uv",
+    "scopes": 5,
+    "requiredActive": [
+      "coverage",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pytest-dev/pytest-cov",
+    "revision": "a8cb1260170754f2aff9022cfd252c488098e813",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pytest-dev/pytest",
+    "revision": "653e9c293291b41b9681f814cdfd15bae43b9cfa",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pytest-dev/pytest-xdist",
+    "revision": "e9e1e421f50a1fddd9b64e231278ae62404df46f",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "pytest-dev/pytest-asyncio",
+    "revision": "b8d01d3bcfccf7c2fec16b27d5efc1a3b323f0d2",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "hypothesis",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata",
+      "twine"
+    ]
+  },
+  {
+    "repository": "pypa/pip",
+    "revision": "a7ab6dae11d126342e0ec2e4e51837636d70d719",
+    "manager": "pip",
+    "scopes": 3,
+    "requiredActive": [
+      "coverage",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "encode/httpcore",
+    "revision": "10a658221deb38a4c5b16db55ab554b0bf731707",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "pytest",
+      "release-metadata",
+      "ruff"
+    ]
+  },
+  {
+    "repository": "pytest-dev/pluggy",
+    "revision": "faab68002b57628829a7c29cfccd0c1bae0c43f2",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "encode/httpx",
+    "revision": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "pytest",
+      "release-metadata",
+      "ruff"
+    ]
+  },
+  {
+    "repository": "encode/starlette",
+    "revision": "a82d6354056b4a4e6454d95868677077b7fbb60d",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff"
+    ]
+  },
+  {
+    "repository": "encode/uvicorn",
+    "revision": "2a9369d442e16d565f51f70d3520dfd7cfcbc87b",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff"
+    ]
+  },
+  {
+    "repository": "python-attrs/attrs",
+    "revision": "23fde017483ad355062e9d82f133db71064b03d0",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "hypothesis",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "aio-libs/yarl",
+    "revision": "b262cbb805b5120e139fdb6675368bc2ac5c7a22",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "hypothesis",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "aio-libs/aiohttp",
+    "revision": "7fed488ebd0c5fce1921e9dff0991065ffc898c5",
+    "manager": "pip",
+    "scopes": 2,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "python-attrs/cattrs",
+    "revision": "150d96fa9ed27bafd5e7be744e236e6e1efc214d",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "hypothesis",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "python-jsonschema/jsonschema",
+    "revision": "78968204376ecb3a0bf2fc42d08aecfd275729e0",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "publish-workflow",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "python-jsonschema/referencing",
+    "revision": "393feaf258a90a54fbc30011521e6b4164d84e95",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "Delgan/loguru",
+    "revision": "cc5d4bf3583700004683b552faa60cda9252bf47",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "twine"
+    ]
+  },
+  {
+    "repository": "pre-commit/pre-commit",
+    "revision": "60e3452a00754579c1ccc60af5880fd4ec7586f4",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "tox-dev/tox",
+    "revision": "9b921f9cf49d0760f2b0281d2c639dd11ae9b79d",
+    "manager": "uv",
+    "scopes": 3,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "hynek/structlog",
+    "revision": "3403c4e52671e1945ba2cd354f5b69589c17ef38",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "Textualize/rich",
+    "revision": "7d1483398facc2a90e7dd247cf5a355980fb2d97",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "black",
+      "coverage",
+      "mypy",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "PyCQA/pycodestyle",
+    "revision": "b157cc3b7e73870a87d59151001b9687395c73a2",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "PyCQA/flake8",
+    "revision": "7773f57fbe72d55f0bc32908ed4b81c34b8d3a29",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "PyCQA/pyflakes",
+    "revision": "5324946c5d8602697f5df6d98ad162920b3e5d61",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "flake8",
+      "release-metadata",
+      "unittest"
+    ]
+  },
+  {
+    "repository": "PyCQA/isort",
+    "revision": "cd6460196bf3adb80a22d471e4fa330d6aa9fff2",
+    "manager": "uv",
+    "scopes": 4,
+    "requiredActive": [
+      "bandit",
+      "coverage",
+      "flake8",
+      "hypothesis",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format",
+      "test-command"
+    ]
+  },
+  {
+    "repository": "pydantic/pydantic-settings",
+    "revision": "533010f0509559a6d4bc44ea72f721e69e23f77b",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "black",
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "pydantic/pydantic-extra-types",
+    "revision": "c701dff44a999e64e881f3e3d65389372caa0aed",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "Textualize/textual",
+    "revision": "f69e7d783f28bea326823a6a8d03ac7c2f4e6a18",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "black",
+      "coverage",
+      "isort",
+      "mypy",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "django/asgiref",
+    "revision": "7f375898586148cb964d10fc38a1e3c78815c23c",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "django/daphne",
+    "revision": "d7a005258cce3ad7893a759274647f46331d782e",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "black",
+      "coverage",
+      "flake8",
+      "hypothesis",
+      "mypy",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "fastapi/typer",
+    "revision": "02cdc76976b728dab434c213b03af102c92db339",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format",
+      "test-command",
+      "zizmor"
+    ]
+  },
+  {
+    "repository": "urllib3/urllib3",
+    "revision": "ab27bad433786d7b233cbd58d27bd9e20efd1914",
+    "manager": "uv",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "kjd/idna",
+    "revision": "22b23c306ebd7c436d2621964ee9c78ac358092c",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "hypothesis",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata",
+      "ruff",
+      "ruff-format"
+    ]
+  },
+  {
+    "repository": "agronholm/anyio",
+    "revision": "4078afb6268031c0268f32108a97a99c3265ff73",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "coverage",
+      "hypothesis",
+      "publish-workflow",
+      "pyright",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "sqlalchemy/alembic",
+    "revision": "4b654a2d2ac91bc4e9ac11e9341dc752b3e18dfa",
+    "manager": "pip",
+    "scopes": 1,
+    "requiredActive": [
+      "black",
+      "coverage",
+      "flake8",
+      "mypy",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "python-poetry/poetry-core",
+    "revision": "06aea8fa8ef9f282ecada24fc9f382b8444d3135",
+    "manager": "poetry",
+    "scopes": 39,
+    "requiredActive": [
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "python-poetry/poetry",
+    "revision": "581457cb45d0d2b00585bb2fa786a25096f12951",
+    "manager": "poetry",
+    "scopes": 63,
+    "requiredActive": [
+      "coverage",
+      "mypy",
+      "publish-workflow",
+      "pytest",
+      "release-metadata"
+    ]
+  },
+  {
+    "repository": "mkdocs/mkdocs",
+    "revision": "2862536793b3c67d9d83c33e0dd6d50a791928f8",
+    "manager": "hatch",
+    "scopes": 1,
+    "requiredActive": [
+      "black",
+      "isort",
+      "publish-workflow",
+      "release-metadata",
+      "ruff",
+      "unittest"
+    ]
+  }
+]
