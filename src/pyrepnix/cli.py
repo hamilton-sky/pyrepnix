@@ -144,7 +144,9 @@ Exit codes are 0 for success, 1 for findings and 2 for an incomplete check.""",
         help="only import test modules in fresh interpreters (executes project code)",
     )
     check.add_argument("--details", action="store_true", help="show findings, locations, and remediation")
-    check.add_argument("--format", choices=("text", "json", "sarif", "github", "markdown"), default="text")
+    check.add_argument(
+        "--format", choices=("text", "json", "sarif", "github", "markdown", "editor", "html"), default="text"
+    )
     check.add_argument("--output", type=Path, help="write the formatted report to this file")
     check.add_argument("--only-new", action="store_true", help="show only findings that are not in the baseline")
     check.add_argument(
@@ -191,6 +193,8 @@ Run pyrepnix categories to find provider IDs. Setup asks before changing files."
     setup.add_argument("--ci", choices=("github",), help="include a GitHub Actions workflow")
     setup.add_argument("--yes", action="store_true", help="apply the plan without asking")
 
+    editor = sub.add_parser("editor", help="export an editor task definition")
+    editor.add_argument("target", choices=["vscode"])
     schema = sub.add_parser("schema", help="list report schemas or print one as JSON")
     schema.add_argument("name", nargs="?", help="schema name, e.g. check or audit")
     categories = sub.add_parser("categories", parents=[common], help="list category names and provider IDs")
@@ -235,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(argv)
+    if args.command == "editor":
+        from pyrepnix.reporting.editor import vscode_tasks
+
+        print(json.dumps(vscode_tasks(), indent=2))
+        return 0
     if args.command == "schema":
         from pyrepnix.schemas import get_schema, list_schemas
 
@@ -608,6 +617,14 @@ def main(argv: list[str] | None = None) -> int:
         if selection:
             payload["inputs"]["incremental"] = {"base": selection.base, "reason": selection.reason}
         text = reporters.render_json(payload)
+    elif args.format == "editor":
+        from pyrepnix.reporting.editor import render_editor
+
+        text = render_editor(run, only_new=args.only_new)
+    elif args.format == "html":
+        from pyrepnix.reporting.html_report import render_html
+
+        text = render_html(run, only_new=args.only_new)
     elif args.format == "sarif":
         text = reporters.render_sarif(run, only_new=args.only_new)
     elif args.format == "github":

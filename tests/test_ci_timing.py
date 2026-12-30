@@ -185,3 +185,15 @@ def test_wall_budget_is_inclusive_and_outputs_report(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["budget"] == {"maxWallMs": 29000, "exceeded": True}
     with pytest.raises(SystemExit):
         main([*args, "0"])
+
+
+def test_partial_reruns_keep_completed_work_without_negative_queue_times():
+    copied = job("windows", created=30, start=1, end=10, run_attempt=2)
+    report = ci_timing.analyze({"jobs": [copied, job("mac", created=30, start=32, end=40, run_attempt=2)]})
+    assert report["jobs"][0]["queueMs"] is None
+    assert report["jobs"][1]["queueMs"] == 2000
+    assert report["runnerMs"] == 17000
+    assert report["wallMs"] == 39000
+    for override in ({"run_attempt": 1}, {"completed_at": stamp(0)}, {"created_at": stamp(5)}):
+        with pytest.raises(ValueError, match="timestamps out of order"):
+            ci_timing.analyze({"jobs": [{**copied, **override}]})

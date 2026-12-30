@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 (2026-12-30)
+
+- Export a VS Code process task and problem matcher with `pyrepnix editor vscode`. Use `check --format editor` for one-line diagnostics with locations, severity and messages.
+- Generate a standalone offline HTML report with expandable checks grouped by scope, finding details, remediation and print styles. Incomplete results stay visible when filtering existing findings.
+- Handle reused jobs in partial GitHub Actions reruns. Preserve measured execution times and mark unavailable queue times as unknown.
+
 ## 1.2.0 (2026-12-30)
 
 - Select changed files and affected workspace tests with `check --incremental`. Dirty, incomplete and preview runs cannot advance the clean Git checkpoint.

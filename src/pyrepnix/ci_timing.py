@@ -76,6 +76,11 @@ class Job:
             raise ValueError("expected a job name")
         start, end = _ms(row.get("started_at")), _ms(row.get("completed_at"))
         created = _ms(row["created_at"]) if row.get("created_at") else None
+        # Partial Actions reruns copy completed jobs into a new attempt with a
+        # fresh creation timestamp. Their original queue duration is unavailable.
+        attempt = row.get("run_attempt")
+        if type(attempt) is int and attempt > 1 and created is not None and end < created:
+            created = None
         if end < start or (created is not None and start < created):
             raise ValueError(f"timestamps out of order for {name}")
         setup, execution, cleanup = _phases(row, start, end)

@@ -100,6 +100,9 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix check tests --probes [ID]` | Run the selected project probes on matching platforms. | Runs project code |
 | `pyrepnix ci-timing JOBS.json [--compare PREVIOUS.json]` | Explain queue time, setup, execution and the last job to finish. | No |
 | `pyrepnix check --details` | Show findings, locations, remediation, and baseline state. | No |
+| `pyrepnix editor vscode` | [Export a VS Code task and problem matcher](docs/editors.md). | No |
+| `pyrepnix check --format editor` | Print file, line and column diagnostics for quickfix lists. | Runs project code |
+| `pyrepnix check --format html --output report.html` | [Create a standalone offline HTML report](docs/html.md). | Writes report |
 | `pyrepnix check --format json\|sarif\|github\|markdown` | Machine-readable output, SARIF 2.1.0 for code scanning, GitHub annotations, or AI-ready Markdown. | No |
 | `pyrepnix check --only-new --output <file>` | Show only findings that are not in the baseline, written to a file. | Optional file |
 | `pyrepnix check --write-baseline` | Record reviewed current findings so CI fails only on new ones. | Yes |
