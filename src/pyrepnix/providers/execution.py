@@ -17,6 +17,8 @@ Parser = Callable[[str, str], list[Finding]]
 
 
 def _exec(inp: RunInput, extra: list[str]) -> CommandResult:
+    if inp.force_fresh:
+        extra = [*extra, "--no-cache"]
     return run_command([*inp.command, *extra], inp.cwd, inp.timeout)
 
 

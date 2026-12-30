@@ -117,6 +117,10 @@ class HealthResult:
     commands: list[list[str]] = field(default_factory=list)
     tool_version: str | None = None
     diagnostic: dict[str, Any] = field(default_factory=dict)
+    depends_on: tuple[str, ...] = ()
+    blocked_by: tuple[str, ...] = ()
+    cache_hit: bool = False
+    cached_duration_ms: int | None = None
 
     @property
     def incomplete(self) -> bool:
@@ -171,6 +175,13 @@ class HealthResult:
             data["testCounts"] = counts.to_dict() if counts else None
             data["testEvidence"] = self.test_evidence
         data.update(self.diagnostic)
+        if self.depends_on:
+            data["dependsOn"] = list(self.depends_on)
+        if self.blocked_by:
+            data["blockedBy"] = list(self.blocked_by)
+        if self.cache_hit:
+            data["cacheHit"] = True
+            data["cachedDurationMs"] = self.cached_duration_ms
         if self.provider == "isolated-imports":
             data["importFailures"] = self.import_failures(only_new)
         if self.commands and self.commands != [self.command]:

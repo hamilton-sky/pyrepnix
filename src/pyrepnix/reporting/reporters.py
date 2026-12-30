@@ -144,6 +144,8 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
                     mark, color = "·", "dim"
                 count = "no new findings" if only_new else f"{len(findings)} in baseline"
             timing = paint(f" {result.duration_ms / 1000:.1f}s", "dim") if result.duration_ms else ""
+            if result.cache_hit:
+                timing = paint(" cached", "cyan")
             name = f"{result.name} [{result.scope}]" if result.scope else result.name
             lines.append(f"  {paint(mark, color)} {name:<21} {count}{timing}")
             if result.test_counts:

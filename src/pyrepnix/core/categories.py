@@ -27,6 +27,14 @@ CATEGORIES: dict[str, tuple[str, str]] = {
     "release": ("Release readiness", "Checks versioning, changelog, and release metadata before publishing."),
     "ci": ("CI workflow health", "Checks CI workflows for syntax errors and unsafe automation patterns."),
     "package-health": ("Package publishing", "Checks the package metadata that PyPI consumers receive."),
+    "api-compatibility": (
+        "Python API compatibility",
+        "Checks whether public Python signatures remain compatible with a recorded API snapshot.",
+    ),
+    "performance": (
+        "Performance regression",
+        "Checks measured benchmark results against a reference and an allowed slowdown.",
+    ),
 }
 
 CATEGORY_IDS: tuple[str, ...] = tuple(CATEGORIES)

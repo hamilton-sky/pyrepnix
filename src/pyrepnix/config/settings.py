@@ -6,19 +6,25 @@ Configuration is optional and strict: unknown keys fail with a suggestion, like 
 from __future__ import annotations
 
 import difflib
+import math
 import re
 import shlex
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pyrepnix.core.categories import CATEGORY_IDS
 from pyrepnix.core.models import SEVERITY_ORDER
 from pyrepnix.repository.toml import TOMLDecodeError, load_toml
 
+if TYPE_CHECKING:
+    from pyrepnix.providers.base import Provider
+
 MODES = ("required", "optional", "off")
 TOP_KEYS = (
+    "api-compatibility",
+    "performance",
     "categories",
     "severity-threshold",
     "execution",
@@ -44,6 +50,7 @@ class CustomCheck:
     category: str
     command: list[str]
     severity: str = "error"
+    depends_on: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -87,6 +94,12 @@ class Config:
     import_path: list[str] = field(default_factory=list)
     suites: dict[str, ImportSuite] = field(default_factory=dict)
     probes: list[Probe] = field(default_factory=list)
+    plugins: tuple[Provider, ...] = ()
+    api_paths: list[str] = field(default_factory=list)
+    api_baseline: str = ".pyrepnix-api.json"
+    performance_baseline: str | None = None
+    performance_report: str | None = None
+    performance_max_regression_percent: float = 10.0
 
     def suite_for(self, file: str) -> ImportSuite:
         # First match from the module directory up. No inheritance across suites.
@@ -195,10 +208,44 @@ def _probes(data: dict[str, Any]) -> list[Probe]:
     return probes
 
 
+def _regressions(config: Config, data: dict[str, Any]) -> None:
+    if "api-compatibility" in data:
+        api = _expect(data["api-compatibility"], dict, "api-compatibility")
+        _check_keys(api, ("paths", "baseline"), "api-compatibility")
+        paths = _expect(api.get("paths"), list, "api-compatibility.paths")
+        if not paths:
+            raise ConfigError("api-compatibility.paths must include at least one file or directory.")
+        config.api_paths = [_directory(path, "api-compatibility.paths") for path in paths]
+        config.api_baseline = _relative_file(api.get("baseline", config.api_baseline), "api-compatibility.baseline")
+        if Path(config.api_baseline).suffix.lower() != ".json":
+            raise ConfigError("api-compatibility.baseline must be a JSON file ending in .json.")
+    if "performance" in data:
+        perf = _expect(data["performance"], dict, "performance")
+        _check_keys(perf, ("baseline", "report", "max-regression-percent"), "performance")
+        config.performance_baseline = _relative_file(perf.get("baseline"), "performance.baseline")
+        config.performance_report = _relative_file(perf.get("report"), "performance.report")
+        if config.performance_report == config.performance_baseline:
+            raise ConfigError("performance.report and performance.baseline must be different files.")
+        limit = perf.get("max-regression-percent", 10.0)
+        if type(limit) not in (float, int) or limit < 0 or limit > 1e308 or not math.isfinite(limit):
+            raise ConfigError("performance.max-regression-percent needs a finite nonnegative percentage.")
+        config.performance_max_regression_percent = float(limit)
+
+
+def _relative_file(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
+        raise ConfigError(f"{where} needs a repository-relative file.")
+    path = Path(value)
+    if path.anchor or ".." in path.parts or not path.name:
+        raise ConfigError(f"{where} needs a repository-relative file.")
+    return path.as_posix()
+
+
 def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     _expect(data, dict, "[tool.pyrepnix]")
     _check_keys(data, TOP_KEYS, "[tool.pyrepnix]")
     config = Config(source=source)
+    _regressions(config, data)
     config.category_modes = _parse_modes(data.get("categories", {}), "categories")
     for scope, table in _expect(data.get("scopes", {}), dict, "scopes").items():
         where = f"scopes.{scope}"
@@ -269,7 +316,7 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     for index, raw in enumerate(_expect(data.get("custom-checks", []), list, "custom-checks")):
         where = f"custom-checks[{index}]"
         _expect(raw, dict, where)
-        _check_keys(raw, ("id", "name", "category", "command", "severity"), where)
+        _check_keys(raw, ("id", "name", "category", "command", "severity", "depends-on"), where)
         for key in ("id", "category", "command"):
             if key not in raw:
                 raise ConfigError(f"{where} needs '{key}'.")
@@ -279,6 +326,21 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
         severity = raw.get("severity", "error")
         if not isinstance(severity, str) or severity not in SEVERITY_ORDER:
             raise ConfigError(f"{where}.severity must be info, warning, or error.")
+        dependencies = _expect(raw.get("depends-on", []), list, f"{where}.depends-on")
+        if any(not isinstance(d, str) or not d.strip() for d in dependencies) or len(set(dependencies)) != len(
+            dependencies
+        ):
+            raise ConfigError(f"{where}.depends-on must list unique provider or custom check IDs.")
+        if (
+            not isinstance(raw["id"], str)
+            or not raw["id"].strip()
+            or any(c.id == raw["id"] for c in config.custom_checks)
+        ):
+            raise ConfigError(f"{where}.id must be a unique non-empty string.")
+        from pyrepnix.providers.catalog import PROVIDERS_BY_ID
+
+        if raw["id"] in PROVIDERS_BY_ID or raw["id"] in ("isolated-imports", "probes"):
+            raise ConfigError(f"{where}.id '{raw['id']}' is reserved for a built-in provider.")
         config.custom_checks.append(
             CustomCheck(
                 id=str(raw["id"]),
@@ -286,6 +348,7 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
                 category=category,
                 command=_command(raw["command"], f"{where}.command"),
                 severity=severity,
+                depends_on=tuple(dependencies),
             )
         )
     return config

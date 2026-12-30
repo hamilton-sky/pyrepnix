@@ -7,9 +7,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pyrepnix.config.settings import Config
+from pyrepnix.config.settings import Config, ConfigError
 from pyrepnix.core.models import Detection, Finding, Priority, TestCounts
-from pyrepnix.repository.detect import RepositoryContext
+from pyrepnix.repository.detect import RepositoryContext, normalize_name
 from pyrepnix.runners.command import CommandResult
 
 USAGE_FILES = (
@@ -39,6 +39,8 @@ class RunInput:
     paths: list[str] | None = None
     """Changed files for a file-level provider under `check --changed`; None runs the usual command."""
     require_property: bool = False
+    force_fresh: bool = False
+    """An eligible result-cache execution must bypass the tool's own incremental cache."""
 
     @property
     def cwd(self) -> Path:
@@ -97,6 +99,9 @@ class Provider:
     requires: Provider | None = None
     """A host runner that must be active for this provider to execute."""
 
+    depends_on: tuple[str, ...] = ()
+    """Provider or custom-check IDs whose successful execution must precede this provider."""
+
     @property
     def categories(self) -> tuple[str, ...]:
         return (self.category, *self.extra_categories)
@@ -106,10 +111,27 @@ class Provider:
         return self.binary is None and not self.packages
 
 
+def _is_plugin(provider: Provider, config: Config) -> bool:
+    return any(provider is plugin for plugin in config.plugins)
+
+
+def _predicate(provider: Provider, config: Config, field: str, callback: Callable[[], bool]) -> bool:
+    if not _is_plugin(provider, config):
+        return callback()
+    try:
+        result = callback()
+    except (Exception, SystemExit) as error:
+        raise ConfigError(f"Provider plugin {provider.id!r} failed in {field}: {error}") from error
+    if type(result) is not bool:
+        raise ConfigError(f"Provider plugin {provider.id!r} must return a boolean from {field}.")
+    return result
+
+
 def provider_applies(provider: Provider, ctx: RepositoryContext, config: Config) -> bool:
-    if provider.applies_by_config is not None and provider.applies_by_config(config):
+    by_config = provider.applies_by_config
+    if by_config is not None and _predicate(provider, config, "applies_by_config", lambda: by_config(config)):
         return True
-    return provider.applies(ctx)
+    return _predicate(provider, config, "applies", lambda: provider.applies(ctx))
 
 
 def _tool_section(ctx: RepositoryContext, dotted: str) -> bool:
@@ -144,7 +166,7 @@ def detect(provider: Provider, ctx: RepositoryContext, config: Config) -> Detect
     config_files: list[str] = []
     declared = [pkg for pkg in provider.packages if ctx.declares(pkg)]
     for pkg in declared:
-        evidence.append(f"{pkg} declared in {', '.join(ctx.dependencies[pkg.lower()][:2])}")
+        evidence.append(f"{pkg} declared in {', '.join(ctx.dependencies[normalize_name(pkg)][:2])}")
     used = bool(provider.usage and re.search(provider.usage, usage_text(ctx), re.MULTILINE))
     for section in provider.tool_sections:
         if _tool_section(ctx, section):
@@ -164,12 +186,17 @@ def detect(provider: Provider, ctx: RepositoryContext, config: Config) -> Detect
     counts = bool(binary_path) and (in_project_env or provider.binary_only or used or bool(config_files))
     if counts and not declared:
         evidence.append(f"{provider.binary} found at {binary_path}")
-    if provider.builtin:
+    if _is_plugin(provider, config):
+        evidence.append("loaded from an explicitly selected plugin")
+    elif provider.builtin:
         evidence.append("built into pyrepnix")
     installed = bool(declared or counts or provider.builtin)
 
     configured = bool(config_files)
-    if provider.configured_check is not None and provider.configured_check(ctx, config):
+    configured_check = provider.configured_check
+    if configured_check is not None and _predicate(
+        provider, config, "configured_check", lambda: configured_check(ctx, config)
+    ):
         configured = True
     if used:
         evidence.append("used in project automation (pre-commit, Makefile, tox, nox or CI)")

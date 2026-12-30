@@ -8,8 +8,9 @@ from typing import Any
 from pyrepnix.config.settings import Config
 from pyrepnix.core.categories import CATEGORY_IDS, category_description, category_label
 from pyrepnix.core.models import Coverage, Detection, Recommendation
+from pyrepnix.plugins import providers_for
 from pyrepnix.providers.base import Provider, detect, install_hint, provider_applies
-from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID
+from pyrepnix.providers.catalog import PROVIDERS_BY_ID
 from pyrepnix.repository.detect import RepositoryContext
 
 DEFAULT_PROVIDER = {
@@ -30,6 +31,8 @@ DEFAULT_PROVIDER = {
     "release": "release-metadata",
     "ci": "actionlint",
     "package-health": "validate-pyproject",
+    "api-compatibility": "api-compatibility",
+    "performance": "performance",
 }
 
 REASONS = {
@@ -50,6 +53,10 @@ REASONS = {
     "release": "Packages need a version, description, license, and changelog before publishing.",
     "ci": "Broken or unsafe workflows fail late or leak secrets.",
     "package-health": "Invalid pyproject metadata breaks builds and uploads.",
+    "api-compatibility": (
+        "Configure [tool.pyrepnix.api-compatibility] paths and save a baseline with pyrepnix snapshot api."
+    ),
+    "performance": "Configure [tool.pyrepnix.performance] baseline and report paths to compare benchmark results.",
 }
 
 
@@ -164,7 +171,8 @@ def _recommend(category: str, ctx: RepositoryContext) -> Recommendation | None:
 
 def run_audit(ctx: RepositoryContext, config: Config) -> AuditReport:
     statuses: dict[str, list[ProviderStatus]] = {c: [] for c in CATEGORY_IDS}
-    for provider in PROVIDERS:
+    plugin_ids = {provider.id for provider in config.plugins}
+    for provider in providers_for(config):
         status = ProviderStatus(provider, detect(provider, ctx, config))
         for category in provider.categories:
             statuses[category].append(status)
@@ -176,7 +184,10 @@ def run_audit(ctx: RepositoryContext, config: Config) -> AuditReport:
         shown = [
             s
             for s in relevant
-            if s.detection.active or s.detection.configured or (s.detection.installed and not s.provider.builtin)
+            if s.detection.active
+            or s.detection.configured
+            or (s.detection.installed and not s.provider.builtin)
+            or s.provider.id in plugin_ids
         ]
         has_custom = any(c.category == category for c in config.custom_checks)
         coverage: Coverage

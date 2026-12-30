@@ -29,6 +29,7 @@ from pyrepnix.providers.quality import (
     TYPE_PROVIDERS,
 )
 from pyrepnix.providers.quality import RUFF_FORMAT_PATTERNS as RUFF_FORMAT_PATTERNS
+from pyrepnix.providers.regressions import REGRESSION_PROVIDERS
 from pyrepnix.providers.security import (
     CODE_SECURITY_PROVIDERS,
     LICENSE_PROVIDERS,
@@ -57,6 +58,7 @@ PROVIDERS: tuple[Provider, ...] = (
     *RELEASE_PROVIDERS,
     *CI_PROVIDERS,
     *PACKAGE_HEALTH_PROVIDERS,
+    *REGRESSION_PROVIDERS,
 )
 
 PROVIDERS_BY_ID = {provider.id: provider for provider in PROVIDERS}

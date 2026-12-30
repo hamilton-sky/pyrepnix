@@ -62,6 +62,13 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix check` | Run all active health checks and get a short result. | No |
 | `pyrepnix check <category>` | Run one category, such as `dead-code` or `security`. | No |
 | `pyrepnix check [category] --changed [BASE]` | Check only what changed in git (and since `BASE`). See [Monorepos and workspaces](#monorepos-and-workspaces). | No |
+| `pyrepnix check --plugin NAME` | Run an explicitly selected installed provider alongside the built-ins. | Executes plugin code |
+| `pyrepnix check --cache` | Reuse eligible Ruff lint and format results. | Local cache |
+| `pyrepnix check --record` | Store a full check summary for comparison. | Local history |
+| `pyrepnix check --dashboard` | Browse the current full check alongside previous recordings. | Only with `--record` |
+| `pyrepnix dashboard [--once]` | Browse saved checks without running providers. | No |
+| `pyrepnix history [--limit N] [--format json]` | Compare recorded checks for this checkout. | No |
+| `pyrepnix snapshot api [--overwrite]` | Record or deliberately replace an API reference. | Yes |
 | `pyrepnix check --plan [--history FILE]` | Preview selected providers, scope, reasons and previous durations. | No |
 | `pyrepnix check tests --isolated-imports [FILE_OR_DIR]` | Import test modules independently without running the suite. | Runs project code |
 | `pyrepnix check tests --probes [ID]` | Run the selected project probes on matching platforms. | Runs project code |
@@ -119,6 +126,8 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | `security` | Vulnerable dependencies | pip-audit, OSV-Scanner |
 | `code-security` | Source code security | Bandit, Semgrep (with your `.semgrep.yml`) |
 | `property-testing` | Property-based testing | Hypothesis (runs inside pytest) |
+| `api-compatibility` | Breaking public API changes | Static Python signature comparison |
+| `performance` | Benchmark slowdowns | Comparison of pytest-benchmark JSON reports |
 | `architecture` | Import boundaries | Import Linter |
 | `secrets` | Committed credentials | Gitleaks |
 | `licenses` | License policy | pip-licenses (with your allow/deny lists) |
@@ -130,6 +139,27 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 Use `pyrepnix check property-testing` to run the pytest suite that carries Hypothesis tests. This includes ordinary pytest tests. A full check shares the run with the tests category. When selected explicitly or required, this check needs at least one Hypothesis test to reach pytest’s call phase without being skipped. A temporary pytest plugin observes execution. Missing providers, deselected properties and all-skipped properties give exit 2. Test counts cover the whole suite. Each property counts as one test regardless of how many examples Hypothesis generates.
 
 The catalog lives in [`src/pyrepnix/providers/catalog.py`](src/pyrepnix/providers/catalog.py).
+
+## Extensions and regression checks
+
+- [Install a trusted provider plugin](docs/plugins.md) and select it by name with `--plugin` on `audit`, `check` or `categories`. The [example package](examples/provider-plugin/) checks for a README.
+- [Schedule dependent checks and reuse results](docs/execution.md). Add `depends-on = ["ruff"]` to a custom check to require a successful lint run first. Use `check --plan` to find missing dependencies or cycles. Use `--cache` for repeated local Ruff checks. Baseline writes require fresh results.
+- [Compare public APIs and benchmark results](docs/regressions.md). Configure the source paths and run `pyrepnix snapshot api` on a known-good revision. Run `pyrepnix check api-compatibility` after an edit. For performance, supply separate reference and current benchmark reports, then run `pyrepnix check performance`. An explicit request without configured inputs exits 2.
+
+### Dashboard and historical trends
+
+```sh
+pyrepnix check --record --dashboard
+pyrepnix check --record --format json --output report.json
+pyrepnix dashboard
+pyrepnix history --limit 10 --format json
+```
+
+Use **o** and **n** for older and newer runs, **j** and **k** to page through providers, **f** to filter to issues, **s** to sort by duration and **q** to quit. Use `dashboard --once` for a static view. Piped output is automatically static. A star after a revision marks uncommitted changes.
+
+Only `check --record` stores a summary. `check --dashboard` runs checks and keeps the same exit code. Without `--record` the current run is transient. The standalone `history` and `dashboard` commands read existing summaries without running checks or loading repository configuration. Both default to the last 20 checks. Use `--limit` to select 1–200 records.
+
+History includes timestamps, Git revision and dirty state, provider IDs, scopes, statuses, test totals, finding counts, timings and cache hits. It omits commands, raw output and finding messages. Each checkout's resolved path identifies a separate SQLite file under `$XDG_STATE_HOME/pyrepnix/history` (default `~/.local/state/pyrepnix/history`). The latest 200 full checks are retained, including incomplete runs. Partial checks and baseline writes cannot be recorded. The change summary compares the latest two complete runs only when their providers, scopes and recorded category and severity policies match. Check durations can differ with cache use and machine load. The older `check --plan --history FILE` option still reads a JSON report for estimates.
 
 ## Configuration
 
@@ -348,6 +378,8 @@ The online form reads job pages via `gh api`. The comparison looks through the l
 This repository's [CI timing workflow](.github/workflows/timing.yml) publishes a job summary after CI and release runs. It uses the default branch and read-only access. Timing analysis runs separately from the release gate.
 
 ## Security and trust
+
+Selecting a plugin imports the installed package and can run its Python code, including during audit and planning. Repository configuration alone cannot select plugins. If a baseline contains plugin findings, explicitly select the same provider to verify their resolution before updating the baseline. Cache records may contain findings and command arguments. Use a private local cache directory.
 
 Only the explicit `ci-timing --run` option asks GitHub for timing data. Both `setup` and `sync` can install tools and run package managers. Use them only on trusted repositories. They ask first unless given `--yes`. Pyrepnix appends configuration sections, while the installer may edit project files. Setup recomputes saved plans before applying them so commands never come from the plan file. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest or unittest runs your tests (once: when coverage.py is active, the suite runs under coverage and both results come from that run). Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
 

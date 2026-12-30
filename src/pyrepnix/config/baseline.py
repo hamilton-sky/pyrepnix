@@ -83,17 +83,25 @@ def matches_test_result(result: HealthResult, provider: str, scope: str | None) 
     )
 
 
-def missing_baseline_tests(
+def missing_baseline_checks(
     entries: dict[str, dict[str, Any]], results: list[HealthResult]
 ) -> list[tuple[str, str, str | None]]:
-    """Absent prior test findings require evidence from the corresponding provider and scope."""
-    missing = set()
+    """Do not resolve findings by omitting a test runner, plugin or opt-in regression provider."""
+    missing: set[tuple[str, str, str | None]] = set()
     observed = {finding.fingerprint for result in results for finding in result.findings}
     for fingerprint, entry in entries.items():
         if fingerprint in observed:
             continue
         provider, category, scope = entry.get("provider"), entry.get("category"), entry.get("scope")
-        if not isinstance(provider, str) or not isinstance(category, str) or category not in TEST_CATEGORIES:
+        if not isinstance(provider, str) or not isinstance(category, str):
+            continue
+        if entry.get("plugin") is True or provider in ("api-compatibility", "performance"):
+            if not any(
+                r.provider == provider and (not entry.get("plugin") or r.diagnostic.get("plugin")) for r in results
+            ):
+                missing.add((provider, category, None))
+            continue
+        if category not in TEST_CATEGORIES:
             continue
         if scope is not None and not isinstance(scope, str):
             continue
@@ -107,14 +115,22 @@ def missing_baseline_tests(
 
 
 def write_baseline(root: Path, file: str, results: list[HealthResult], prune_only: bool = False) -> int:
+    if any(result.cache_hit for result in results):
+        raise BaselineError("Cannot write a baseline with cached results. Run all checks without --cache.")
     if any(result.incomplete or result.status == "skipped" for result in results):
         raise BaselineError("Cannot write a baseline while one or more providers failed to complete.")
     path = resolve_path(root, file)
     old_bytes, entries = _read(path)
-    if missing := missing_baseline_tests(entries or {}, results):
+    if missing := missing_baseline_checks(entries or {}, results):
         checks = ", ".join(provider + (f"@{scope}" if scope else "") for provider, _, scope in missing)
-        raise BaselineError(f"Cannot write a baseline without complete evidence for previous test providers: {checks}.")
-    current = {f.fingerprint: _entry(f) for result in results for f in result.findings}
+        raise BaselineError(f"Cannot write a baseline without complete evidence for previous providers: {checks}.")
+    current = {}
+    for result in results:
+        for finding in result.findings:
+            entry = _entry(finding)
+            if result.diagnostic.get("plugin"):
+                entry["plugin"] = True
+            current[finding.fingerprint] = entry
     if prune_only:
         existing = entries or {}
         current = {fp: entry for fp, entry in current.items() if fp in existing}

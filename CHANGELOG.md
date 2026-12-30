@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 (2026-12-30)
+
+- Load trusted, installed provider plugins explicitly with `--plugin`. Validate provider declarations and results, and protect baseline findings when plugins are omitted.
+- Schedule custom checks and plugins by dependency, show blocked work in previews and keep independent checks running.
+- Reuse eligible native Ruff results with `check --cache`. Unsupported inputs fall back to fresh execution.
+- Record up to 200 full check summaries per checkout with `--record`. Compare past runs with `history` and browse providers with `dashboard` or `check --dashboard`.
+- Snapshot public Python signatures with `snapshot api` and detect breaking changes with `check api-compatibility`. Compare two pytest-benchmark reports with `check performance`.
+- Custom check IDs must be non-empty, unique and distinct from built-in providers. A missing prerequisite or an explicit regression check without configuration exits 2.
+
 ## 0.5.0 (2026-12-30)
 
 - Fail incomplete native test runs with exit 2 and protect reviewed findings when no tests execute. Explicit or required property testing now verifies that a Hypothesis test ran. Native unittest discovery reports structured counts for each invocation.

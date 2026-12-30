@@ -6,14 +6,13 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Collection
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from pyrepnix import __version__
-from pyrepnix.config.baseline import matches_test_result, missing_baseline_tests, read_baseline_entries
+from pyrepnix.config.baseline import matches_test_result, missing_baseline_checks, read_baseline_entries
 from pyrepnix.config.settings import Config, CustomCheck
 from pyrepnix.core.categories import CATEGORY_IDS
 from pyrepnix.core.models import TEST_CATEGORIES, Finding, HealthResult, Status, severity_at_least
@@ -24,14 +23,17 @@ from pyrepnix.planning import (
 from pyrepnix.planning import Task as Task
 from pyrepnix.planning import expanded_by as expanded_by
 from pyrepnix.planning import plan_tasks as plan_tasks
+from pyrepnix.plugins import validate_outcome
 from pyrepnix.providers.base import Outcome, RunInput
-from pyrepnix.providers.catalog import coverage_with_tests
+from pyrepnix.providers.catalog import PROVIDERS_BY_ID, coverage_with_tests
 from pyrepnix.providers.normalizers import generic_failure
 from pyrepnix.providers.probes import run_probe
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.repository.provenance import environment, git_state, installed_versions
 from pyrepnix.repository.scopes import scope_of
+from pyrepnix.result_cache import cached_execution, eligible
 from pyrepnix.runners.command import run_command
+from pyrepnix.scheduler import schedule
 
 
 @dataclass
@@ -53,6 +55,10 @@ class HealthRun:
     @property
     def findings(self) -> list[Finding]:
         return [f for r in self.results for f in r.findings]
+
+    @property
+    def cache_hits(self) -> int:
+        return sum(result.cache_hit for result in self.results)
 
     @property
     def status(self) -> str:
@@ -105,6 +111,7 @@ class HealthRun:
                 "existingFindings": self.existing_findings,
                 "resolvedFindings": self.resolved_findings,
                 "errors": self.errors,
+                "cacheHits": self.cache_hits,
                 "missingRequired": self.missing_required,
                 "exitCode": self.exit_code,
             },
@@ -132,7 +139,9 @@ def _provider_id(task: Task) -> str:
     return task.provider.id if task.provider is not None else task.id
 
 
-def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> list[HealthResult]:
+def _execute(
+    task: Task, ctx: RepositoryContext, config: Config, tmp: Path, force_fresh: bool = False
+) -> list[HealthResult]:
     slow = task.category in TEST_CATEGORIES or task.category == "coverage"
     timeout = float(config.tests_timeout_seconds if slow else config.timeout_seconds)
     provider = _provider_id(task)
@@ -149,6 +158,7 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> l
                 available=not task.unavailable,
                 reason=task.skip,
                 diagnostic=task.diagnostic,
+                depends_on=task.depends_on,
             )
         ]
     if task.unavailable:
@@ -165,11 +175,12 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> l
                 reason=task.reason,
                 paths=task.paths,
                 diagnostic=task.diagnostic,
+                depends_on=task.depends_on,
             )
         ]
-    task_tmp = Path(tempfile.mkdtemp(dir=tmp))
     tests_outcome: Outcome | None = None
     try:
+        task_tmp = Path(tempfile.mkdtemp(dir=tmp))
         if task.probe is not None:
             assert task.command
             outcome = run_probe(task.probe, task.command, ctx.root)
@@ -183,16 +194,30 @@ def _execute(task: Task, ctx: RepositoryContext, config: Config, tmp: Path) -> l
         else:
             assert task.provider is not None and task.provider.run is not None and task.command is not None
             outcome = task.provider.run(
-                RunInput(ctx, config, task.command, timeout, task_tmp, task.scope, task.paths, task.require_property)
+                RunInput(
+                    ctx,
+                    config,
+                    task.command,
+                    timeout,
+                    task_tmp,
+                    task.scope,
+                    task.paths,
+                    task.require_property,
+                    force_fresh=force_fresh,
+                )
             )
-    except Exception as error:  # a broken parser must not take down the whole run
-        outcome = Outcome(error=f"{task.name} failed unexpectedly: {error!r}")
-        if task.tests is not None:
-            tests_outcome = Outcome(error=f"{task.tests.name} failed unexpectedly: {error!r}")
-    results = [_result(task, outcome, ctx, config)]
-    if task.tests is not None and tests_outcome is not None:
-        results.insert(0, _result(task.tests, tests_outcome, ctx, config))
-    return results
+            if any(task.provider is plugin for plugin in config.plugins):
+                validate_outcome(task.provider, outcome)
+                task.diagnostic["plugin"] = True
+        results = [_result(task, outcome, ctx, config)]
+        if task.tests is not None and tests_outcome is not None:
+            results.insert(0, _result(task.tests, tests_outcome, ctx, config))
+        return results
+    except (Exception, SystemExit) as error:  # broken parsers or plugin results must not take down the run
+        return [
+            _result(part, Outcome(error=f"{part.name} failed unexpectedly: {error!r}"), ctx, config)
+            for part in task.parts
+        ]
 
 
 def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config) -> HealthResult:
@@ -219,6 +244,13 @@ def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config
                 continue
         kept.append(finding)
     outcome.findings = kept
+    if (
+        task.diagnostic.get("plugin")
+        and outcome.test_counts
+        and not kept
+        and (outcome.test_counts.failed or outcome.test_counts.errored)
+    ):
+        outcome.error = outcome.error or "Plugin reported failed tests without corresponding selected findings."
     if task.category in TEST_CATEGORIES and outcome.test_counts is not None and not outcome.test_counts.executed:
         outcome.error = outcome.error or f"{task.name} executed no tests."
     if provider in ("pytest", "unittest") and outcome.warning and not outcome.findings:
@@ -253,6 +285,7 @@ def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config
         commands=[c.args for c in outcome.commands],
         tool_version=task.version,
         diagnostic=task.diagnostic,
+        depends_on=task.depends_on,
     )
 
 
@@ -267,6 +300,7 @@ def run_check(
     probes: str | None = None,
     base: str | None = None,
     provenance: bool = True,
+    cache: bool = False,
 ) -> HealthRun:
     baseline_entries = read_baseline_entries(ctx.root, config.baseline_path) if use_baseline else None
     baseline = set(baseline_entries) if baseline_entries is not None else None
@@ -277,16 +311,31 @@ def run_check(
         versions = installed_versions(ctx)
         for task in tasks:
             for part in [task, task.tests] if task.tests else [task]:
-                if part.provider and part.provider.builtin and part.id != "test-command":
+                if (
+                    part.provider
+                    and part.provider is PROVIDERS_BY_ID.get(part.provider.id)
+                    and part.provider.builtin
+                    and part.id != "test-command"
+                ):
                     part.version = __version__
                 elif part.provider and part.command and part.provider.packages:
                     part.version = versions.get(Path(part.command[0]).parent, {}).get(part.provider.packages[0])
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp, ThreadPoolExecutor(max_workers=config.jobs) as pool:
-        results = [r for batch in pool.map(lambda t: _execute(t, ctx, config, Path(tmp)), tasks) for r in batch]
+    with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp:
+
+        def execute(task: Task) -> list[HealthResult]:
+            if cache:
+                return cached_execution(
+                    task, ctx, config, lambda: _execute(task, ctx, config, Path(tmp), force_fresh=eligible(task))
+                )
+            return _execute(task, ctx, config, Path(tmp))
+
+        results = schedule(tasks, config.jobs, execute)
     if baseline_entries and only is None and probes is None and isolated_imports is None and changed is None:
-        for provider, category, scope in missing_baseline_tests(baseline_entries, results):
-            message = "Previous baseline test findings could not be rechecked with complete evidence."
+        for provider, category, scope in missing_baseline_checks(baseline_entries, results):
+            message = (
+                "Previous baseline findings could not be rechecked. Enable the provider and supply complete evidence."
+            )
             result = next((r for r in results if matches_test_result(r, provider, scope)), None)
             if result is not None:
                 result.status = "error"
@@ -364,5 +413,6 @@ def run_check(
             "minExecuted": config.min_executed if config.test_report else None,
             "isolatedImports": isolated_imports,
             "probes": probes,
+            "cache": cache,
         },
     )

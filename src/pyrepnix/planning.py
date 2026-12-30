@@ -9,8 +9,9 @@ from typing import Any
 
 from pyrepnix.config.settings import Config, CustomCheck, Probe
 from pyrepnix.core.categories import CATEGORY_IDS
+from pyrepnix.plugins import providers_for
 from pyrepnix.providers.base import Provider, detect, install_hint, resolve_command
-from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID, test_command
+from pyrepnix.providers.catalog import PROVIDERS_BY_ID, test_command
 from pyrepnix.providers.imports import ISOLATED_IMPORTS, directory_error, select_modules, suggestions
 from pyrepnix.providers.probes import plan_probe
 from pyrepnix.providers.testing import hypothesis_scopes
@@ -82,6 +83,19 @@ class Task:
     def category(self) -> str:
         """Report a provider once, under its first selected category."""
         return self.categories[0]
+
+    @property
+    def depends_on(self) -> tuple[str, ...]:
+        if self.custom is not None:
+            return self.custom.depends_on
+        if self.provider is not None:
+            return self.provider.depends_on
+        return ()
+
+    @property
+    def parts(self) -> tuple[Task, ...]:
+        """The reporting tasks that execute together."""
+        return (self.tests, self) if self.tests is not None else (self,)
 
 
 def _changed_paths(provider: Provider, ctx: RepositoryContext, kept: list[str]) -> list[str]:
@@ -212,7 +226,7 @@ def plan_tasks(
             or config.mode("tests", path) != "off"
         )
     }
-    for provider in PROVIDERS:
+    for provider in providers_for(config):
         if provider.run is None:
             continue
         detection = detect(provider, ctx, config)
@@ -331,7 +345,11 @@ def plan_tasks(
         and (wanted is None or c in wanted)
         and (
             config.mode(c) == "required"
-            or (c == "property-testing" and wanted is not None and any(config.mode(c, path) != "off" for path in paths))
+            or (
+                c in ("property-testing", "api-compatibility", "performance")
+                and wanted is not None
+                and any(config.mode(c, path) != "off" for path in paths)
+            )
         )
     ]
     for scope in ctx.scopes:

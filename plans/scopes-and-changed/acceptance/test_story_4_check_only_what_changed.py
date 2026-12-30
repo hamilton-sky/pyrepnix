@@ -204,13 +204,16 @@ def test_root_config_change_affects_every_scope_and_runs_everything(workspace, c
         repo.write(config_file, "# config\n")
     workspace.log.unlink(missing_ok=True)
     _, plain = repo.json(capsys, "check", "--format", "json")
-    plain_calls = {t: tool_calls(repo, t) for t in ("ruff", "black", "isort", "bandit", "codespell")}
+    # Independent Ruff lint and format processes can log in either order.
+    # Compare the exact arguments and invocation counts of both runs.
+    tools = ("ruff", "black", "isort", "bandit", "codespell")
+    plain_calls = {t: sorted(tool_calls(repo, t)) for t in tools}
     code, changed = changed_run(repo, capsys)
     assert code == 0
     assert pytest_calls_by_scope(repo) == [".", "packages/a", "packages/b"]
     assert all(r["status"] != "skipped" for r in changed["results"])
     assert commands(changed) == commands(plain)
-    assert {t: tool_calls(repo, t) for t in plain_calls} == plain_calls
+    assert {t: sorted(tool_calls(repo, t)) for t in tools} == plain_calls
 
 
 def test_member_config_change_is_not_a_root_config_change(workspace, capsys) -> None:
