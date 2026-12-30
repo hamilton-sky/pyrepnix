@@ -177,6 +177,12 @@ def _expect(value: Any, kind: type | tuple[type, ...], where: str) -> Any:
     return value
 
 
+def _string_list(value: Any, where: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(part, str) for part in value):
+        raise ConfigError(f"{where} must be a list of strings.")
+    return list(value)
+
+
 def _command(value: Any, where: str) -> list[str]:
     if isinstance(value, str):
         try:
@@ -422,8 +428,8 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     _check_keys(policies, ("licenses", "coverage"), "policies")
     licenses = _expect(policies.get("licenses", {}), dict, "policies.licenses")
     _check_keys(licenses, ("allow", "deny"), "policies.licenses")
-    config.license_allow = list(_expect(licenses.get("allow", []), list, "policies.licenses.allow"))
-    config.license_deny = list(_expect(licenses.get("deny", []), list, "policies.licenses.deny"))
+    config.license_allow = _string_list(licenses.get("allow", []), "policies.licenses.allow")
+    config.license_deny = _string_list(licenses.get("deny", []), "policies.licenses.deny")
     coverage = _expect(policies.get("coverage", {}), dict, "policies.coverage")
     _check_keys(coverage, ("lines", "branches", "changed-lines"), "policies.coverage")
     for key, attribute in (
@@ -438,7 +444,7 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
             setattr(config, attribute, float(minimum))
     providers = _expect(data.get("providers", {}), dict, "providers")
     _check_keys(providers, ("disable",), "providers")
-    config.disabled_providers = list(_expect(providers.get("disable", []), list, "providers.disable"))
+    config.disabled_providers = _string_list(providers.get("disable", []), "providers.disable")
     tests = _expect(data.get("tests", {}), dict, "tests")
     _check_keys(
         tests, ("command", "timeout-seconds", "report", "min-executed", "import-cwd", "import-path", "suites"), "tests"

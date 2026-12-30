@@ -257,3 +257,19 @@ def test_evidence_tracks_partial_and_mixed_scopes(repo):
     b.status = "pass"
     health.missing_required = ["tests@c"]
     assert health.test_evidence == "incomplete"
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 10**100])
+def test_invalid_deadline_does_not_launch(tmp_path, timeout):
+    from pyrepnix.runners.command import run_command
+
+    result = run_command([sys.executable, "-c", "open('ran','w').close()"], tmp_path, timeout)
+    assert result.spawn_error and result.exit_code is None
+    assert not (tmp_path / "ran").exists()
+
+
+def test_malformed_process_inputs_are_reported(tmp_path):
+    from pyrepnix.runners.command import run_command
+
+    for argv in ([], [sys.executable, "bad\0argument"]):
+        assert run_command(argv, tmp_path, 1).spawn_error

@@ -305,7 +305,12 @@ def plan_tasks(
                         configured=detection.configured,
                         reason=affected[scope.path] if affected is not None else reason,
                         require_property="property-testing" in scope_categories
-                        and (wanted is not None or config.mode("property-testing", scope.path) == "required"),
+                        and (
+                            wanted is not None
+                            or config.strict
+                            or config.verify_coverage
+                            or config.mode("property-testing", scope.path) == "required"
+                        ),
                     )
                 )
             continue
@@ -321,7 +326,12 @@ def plan_tasks(
             exclusive=provider.id == "performance" and config.performance_run,
             require_property=provider.id == "pytest"
             and "property-testing" in categories
-            and (wanted is not None or any(config.mode("property-testing", path) == "required" for path in paths)),
+            and (
+                wanted is not None
+                or config.strict
+                or config.verify_coverage
+                or any(config.mode("property-testing", path) == "required" for path in paths)
+            ),
         )
         if provider.id == "test-command":
             task.command = test_command(ctx, config)

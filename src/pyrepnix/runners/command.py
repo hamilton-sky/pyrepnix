@@ -68,6 +68,8 @@ def run_command(
     *,
     unset_env_prefixes: tuple[str, ...] = (),
 ) -> CommandResult:
+    if not args or not args[0] or not 0 < timeout <= threading.TIMEOUT_MAX:
+        return CommandResult(args, "", "", None, 0, spawn_error="Invalid command or timeout.")
     started = time.monotonic()
     merged_env = {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", **(env or {})}
     merged_env = {key: value for key, value in merged_env.items() if not key.upper().startswith(unset_env_prefixes)}
@@ -83,7 +85,7 @@ def run_command(
             start_new_session=os.name != "nt",
             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
-    except OSError as error:
+    except (OSError, ValueError) as error:
         return CommandResult(args, "", "", None, int((time.monotonic() - started) * 1000), spawn_error=str(error))
     assert process.stdout is not None and process.stderr is not None
     stdout, stderr = bytearray(), bytearray()

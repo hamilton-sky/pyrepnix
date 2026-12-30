@@ -117,3 +117,48 @@ def test_previous_member_file_excluded_cannot_resolve(repo, capsys):
     assert code == 2 and report["summary"]["resolvedFindings"] is None
     assert main(["-C", str(repo.root), "check", "--prune-baseline"]) == 2
     assert baseline.read_bytes() == previous
+
+
+@pytest.mark.parametrize("options", ["", "--junitxml=own.xml", "-p no:junitxml"])
+@pytest.mark.parametrize("outside_scope", [False, True])
+def test_member_test_execution_requires_scoped_paths(repo, capsys, monkeypatch, options, outside_scope):
+    from test_check_integrity import real_pytest
+
+    workspace(repo, "tests", '[project.optional-dependencies]\ntest = ["pytest"]\n')
+    repo.write("member/tests/test_member.py", "def test_member(): pass\n")
+    real_pytest(repo)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    if outside_scope:
+        options += f" {repo.root / 'tests/test_demo.py'}"
+    monkeypatch.setenv("PYTEST_ADDOPTS", options)
+    code, report = run(repo, capsys, "tests")
+    assert code == (2 if outside_scope else 0)
+    member = next(r for r in report["results"] if r.get("scope") == "member")
+    evidence = next(e for e in member["coverageEvidence"] if e["category"] == "tests")
+    assert evidence["verified"] is (not outside_scope)
+    assert evidence["filesChecked"] == ([] if outside_scope else ["member/tests/test_member.py"])
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_active_auto_property_testing_only_required_in_applicable_scopes(repo, capsys, monkeypatch, strict):
+    from test_check_integrity import real_pytest
+
+    pytest.importorskip("hypothesis")
+    workspace(repo, "tests", '[project.optional-dependencies]\ntest = ["pytest", "hypothesis"]\n')
+    repo.write(
+        "member/tests/test_property.py",
+        "from hypothesis import given\nfrom hypothesis.strategies import integers\n"
+        "@given(integers())\ndef test_property(value): assert isinstance(value, int)\n",
+    )
+    repo.write(
+        "pyrepnix.toml",
+        '[categories]\nlint = "off"\n' + ("" if strict else "[workspace]\nverify-coverage = true\n"),
+    )
+    real_pytest(repo)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    args = ["--strict"] if strict else []
+    code, report = run(repo, capsys, *args)
+    assert code == 0
+    assert report["summary"]["missingRequired"] == []
+    member = next(r for r in report["results"] if r.get("scope") == "member")
+    assert any(e["category"] == "property-testing" and e["verified"] for e in member["coverageEvidence"])

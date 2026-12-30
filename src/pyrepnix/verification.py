@@ -13,6 +13,7 @@ from pyrepnix.core.models import HealthResult
 from pyrepnix.planning import Task, expanded_by
 from pyrepnix.providers.base import Outcome
 from pyrepnix.providers.catalog import PROVIDERS_BY_ID
+from pyrepnix.providers.testing import hypothesis_scopes
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.repository.impact import scope_impact
 from pyrepnix.repository.scopes import scope_of
@@ -114,13 +115,16 @@ def collect(task: Task, outcome: Outcome, result: HealthResult, ctx: RepositoryC
                 verified = bool(checked) and not excluded
                 reason = "Observed provider file inventory." if verified else "Expected scope files were not checked."
             elif category in ("tests", "property-testing"):
-                verified = bool(
-                    executed
-                    and (outcome.observed_test_call or (result.test_counts and result.test_counts.executed))
-                    and (task.scope == scope.path or len(ctx.scopes) == 1)
-                    and _builtin(task)
-                    and (category != "property-testing" or task.require_property)
+                paths = (
+                    outcome.observed_property_paths if category == "property-testing" else outcome.observed_test_paths
                 )
+                checked = tuple(sorted(path for path in paths if scope_of(path, ctx.scopes) == scope.path))
+                observed = bool(checked)
+                if len(ctx.scopes) == 1:
+                    observed = bool(outcome.observed_test_call or (result.test_counts and result.test_counts.executed))
+                    if category == "property-testing":
+                        observed = observed and task.require_property
+                verified = executed and observed and _builtin(task)
                 reason = (
                     "Observed executed tests in scope."
                     if verified
@@ -160,6 +164,7 @@ def missing_coverage(
     affected = scope_impact(ctx, narrow) if narrow is not None else None
     verified = {(e.category, e.scope) for result in results for e in result.coverage_evidence if e.verified}
     missing = []
+    property_scopes = hypothesis_scopes(ctx) if "property-testing" in active else set()
     for scope in ctx.scopes:
         explicit = {
             c
@@ -183,6 +188,11 @@ def missing_coverage(
                 if category in FILE_CATEGORIES and not _expected(ctx, category, scope.path, narrow):
                     continue
                 if category in ("tests", "property-testing") and not scope.has_tests:
+                    continue
+                if category == "property-testing" and (
+                    scope.path not in property_scopes
+                    or (selected is None and config.mode("tests", scope.path) == "off")
+                ):
                     continue
             if (category, scope.path) not in verified:
                 missing.append(f"{category}@{scope.path}")

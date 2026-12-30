@@ -131,6 +131,19 @@ def test_plugin_disabled_or_category_off(repo, monkeypatch, capsys) -> None:
     runner.assert_not_called()
 
 
+def test_policy_cannot_enable_disabled_plugin_category(repo, monkeypatch, capsys) -> None:
+    runner = Mock(side_effect=_run)
+    _entries(monkeypatch, _entry("demo", replace(DEMO, run=runner)))
+    repo.write("pyrepnix.toml", '[categories]\ndocumentation = "off"\n')
+    policy = repo.write(
+        "policy.toml", '[policy]\nname = "Team"\nversion = "1"\nrequired-categories = ["documentation"]\n'
+    )
+    code, _, err = _cli(repo, capsys, "check", "documentation", "--plugin", "demo", "--policy", str(policy))
+    assert code == 2
+    assert "documentation requires explicit repository authorization to enable execution" in err
+    runner.assert_not_called()
+
+
 def test_plugin_load_failures_and_ambiguity(repo, monkeypatch, capsys) -> None:
     entry = _entry("demo", DEMO)
     _entries(monkeypatch, entry)

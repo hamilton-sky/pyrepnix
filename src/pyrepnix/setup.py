@@ -551,9 +551,11 @@ def apply_plan(
                     for key in section.table.split("."):
                         project_part = project_part[key]
                         expected = expected[key]
-                    if any(project_part.get(key) != value for key, value in expected.items()):
+                    if not isinstance(project_part, dict) or any(
+                        project_part.get(key) != value for key, value in expected.items()
+                    ):
                         raise TransactionError(f"installer changed [{section.table}]")
-            elif plan.sections:
+            elif transaction.expected["pyproject.toml"].content is not None:
                 raise TransactionError("installer removed pyproject.toml")
             for name, _, _ in prepared.edits:
                 if observed[name] != transaction.expected[name]:

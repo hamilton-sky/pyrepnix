@@ -58,6 +58,8 @@ class Outcome:
     test_counts: TestCounts | None = None
     message: str | None = None
     observed_test_call: bool = False
+    observed_test_paths: set[str] = field(default_factory=set)
+    observed_property_paths: set[str] = field(default_factory=set)
 
 
 Runner = Callable[[RunInput], Outcome]

@@ -86,8 +86,10 @@ def hypothesis_project(repo) -> None:
     script = repo.root / ".venv" / "bin" / "pytest"
     script.write_text(
         f"#!{sys.executable}\n"
-        "import os\nfrom pathlib import Path\n"
+        "import json, os\nfrom pathlib import Path\n"
         "if '_pyrepnix_run_evidence' in os.environ.get('PYTEST_PLUGINS', ''):\n"
+        "    (Path(os.environ['PYTHONPATH'].split(os.pathsep)[0]) / 'calls-1.jsonl').write_text("
+        "json.dumps([str(Path('tests/test_demo.py').resolve()), True]) + '\\n')\n"
         "    for report in ('started', 'executed', 'property'):\n"
         "        (Path(os.environ['PYTHONPATH'].split(os.pathsep)[0]) / report).touch()\n"
         "print('FAILED tests/test_demo.py::test_property - x')\n"

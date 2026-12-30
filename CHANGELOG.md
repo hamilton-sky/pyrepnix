@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 (2026-12-30)
+
+- Verify scoped pytest execution against observed test paths, including Hypothesis checks under strict verification.
+- Prevent organization policies from reactivating disabled plugin categories and validate provider and license lists before execution.
+- Detect deleted project files and invalidated setup tables after an installer exits successfully. Use the existing recovery path.
+- Report malformed process inputs and invalid timeout values without starting a child or raising an uncaught exception.
+
 ## 1.0.0 (2026-12-30)
 
 - Use the supported Python API for audits, execution plans and checks. Results include the CLI exit code and redacted JSON report.

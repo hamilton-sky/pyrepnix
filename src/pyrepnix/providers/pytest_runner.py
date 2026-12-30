@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ from pyrepnix.providers import normalizers as n
 from pyrepnix.providers.base import Outcome, RunInput
 from pyrepnix.providers.execution import TESTS_TIMEOUT_KEY, _failed_to_run
 from pyrepnix.providers.reports import read_counts
+from pyrepnix.repository.scopes import scope_of
 from pyrepnix.runners.command import CommandResult, run_command
 
 PYTEST_ARGS = ["-q", "-rfE", "--no-header", "-p", "no:cacheprovider", "--color=no"]
@@ -34,7 +36,7 @@ def _junit_args(inp: RunInput) -> list[str]:
 
 
 def _evidence_env(inp: RunInput, junit: list[str]) -> dict[str, str]:
-    if junit and not inp.require_property:
+    if junit and not inp.require_property and len(inp.ctx.scopes) == 1:
         return {}
     # Projects may own their JUnit destination or disable JUnit entirely. Observe
     # real call-phase reports without overriding their options or editing their tree.
@@ -50,7 +52,23 @@ def _verify_execution(inp: RunInput, outcome: Outcome) -> None:
     if outcome.error:
         return
     outcome.observed_test_call = (inp.tmp / "executed").exists()
-    if inp.require_property and not (inp.tmp / "property").exists():
+    for evidence in inp.tmp.glob("calls-*.jsonl"):
+        try:
+            for line in evidence.read_text(encoding="utf-8").splitlines():
+                path, property_test = json.loads(line)
+                resolved = Path(path).resolve()
+                if not resolved.is_relative_to(inp.ctx.root):
+                    continue
+                relative = resolved.relative_to(inp.ctx.root).as_posix()
+                outcome.observed_test_paths.add(relative)
+                if property_test:
+                    outcome.observed_property_paths.add(relative)
+        except (OSError, ValueError, TypeError):
+            continue
+    property_executed = (inp.tmp / "property").exists()
+    if inp.scope is not None:
+        property_executed = any(scope_of(path, inp.ctx.scopes) == inp.scope for path in outcome.observed_property_paths)
+    if inp.require_property and not property_executed:
         outcome.error = "No Hypothesis property test executed. Check pytest discovery, selection and skips."
     elif (inp.tmp / "started").exists() and not (inp.tmp / "executed").exists():
         outcome.error = "pytest executed no tests."

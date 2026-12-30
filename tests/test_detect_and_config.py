@@ -128,6 +128,9 @@ def test_tests_alone_are_a_python_project(tmp_path) -> None:
         ('[[custom-checks]]\nid = "x"\ncategory = "lint"\ncommand = []', "custom-checks[0].command"),
         ("[policies.coverage]\nlines = true", "policies.coverage.lines"),
         ("[policies.coverage]\nlines = 101", "policies.coverage.lines"),
+        ('[policies.licenses]\nallow = ["MIT", 123]', "policies.licenses.allow"),
+        ('[policies.licenses]\ndeny = ["GPL-3.0", true]', "policies.licenses.deny"),
+        ('[providers]\ndisable = ["ruff", 123]', "providers.disable"),
         ("severity-threshold = []", "severity-threshold"),
     ],
 )

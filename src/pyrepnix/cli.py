@@ -387,6 +387,8 @@ def main(argv: list[str] | None = None) -> int:
             config.workspace_enabled |= args.category == "monorepo"
             config.package_build |= args.build
             config.coverage_base = args.changed or None
+        if getattr(args, "plugin", None):
+            config.plugins = load_plugins(args.plugin, config)
         if getattr(args, "policy", None):
             from pyrepnix.config.organization import apply_policy
 
@@ -417,8 +419,6 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 for violation in config.organization_policy["violations"]:
                     print_diagnostic(violation, file=sys.stderr)
-        if getattr(args, "plugin", None):
-            config.plugins = load_plugins(args.plugin, config)
         if args.command == "categories":
             return _categories(config)
         if args.command == "explain" or (args.command == "audit" and args.scopes):

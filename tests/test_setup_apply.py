@@ -343,3 +343,26 @@ def test_an_edit_during_confirmation_prevents_install_and_append(uv_repo, monkey
     assert "uv.lock changed" in capsys.readouterr().err
     assert calls(uv_repo) == []
     assert path.read_bytes() == old
+
+
+@pytest.mark.parametrize(
+    ("provider", "mutation", "reason"),
+    [
+        ("pip-audit", "project.unlink()", "installer removed pyproject.toml"),
+        (
+            "black",
+            "project.write_bytes(project.read_bytes().replace(b'[tool.black]', b'[tool]\\nblack = false'))",
+            "installer changed [tool.black]",
+        ),
+    ],
+)
+def test_successful_installer_damaging_pyproject_requires_recovery(uv_repo, capsys, provider, mutation, reason) -> None:
+    installer = uv_repo.root / ".venv" / "bin" / "uv"
+    installer.write_text(
+        f"#!{sys.executable}\nfrom pathlib import Path\nproject = Path('pyproject.toml')\n{mutation}\n"
+    )
+    installer.chmod(installer.stat().st_mode | stat.S_IEXEC)
+    assert setup(uv_repo, "--yes", "--select", provider) == 2
+    diagnostic = capsys.readouterr().err
+    assert reason in diagnostic
+    assert "saved original state" in diagnostic
