@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pyrepnix.providers.artifacts import PACKAGE_ARTIFACTS
 from pyrepnix.providers.base import Provider
 from pyrepnix.providers.ci import CI_PROVIDERS
 from pyrepnix.providers.custom_tests import TEST_SCRIPTS as TEST_SCRIPTS
@@ -11,6 +12,7 @@ from pyrepnix.providers.execution import TESTS_TIMEOUT_KEY as TESTS_TIMEOUT_KEY
 from pyrepnix.providers.execution import Parser as Parser
 from pyrepnix.providers.execution import _python as _python
 from pyrepnix.providers.execution import simple as simple
+from pyrepnix.providers.monorepo import MONOREPO
 from pyrepnix.providers.packaging import CHANGELOG_NAMES as CHANGELOG_NAMES
 from pyrepnix.providers.packaging import CLI_PUBLISH as CLI_PUBLISH
 from pyrepnix.providers.packaging import ID_TOKEN_WRITE as ID_TOKEN_WRITE
@@ -59,6 +61,8 @@ PROVIDERS: tuple[Provider, ...] = (
     *CI_PROVIDERS,
     *PACKAGE_HEALTH_PROVIDERS,
     *REGRESSION_PROVIDERS,
+    MONOREPO,
+    PACKAGE_ARTIFACTS,
 )
 
 PROVIDERS_BY_ID = {provider.id: provider for provider in PROVIDERS}

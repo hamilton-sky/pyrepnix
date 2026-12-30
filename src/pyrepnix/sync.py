@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from pyrepnix.config.settings import Config, ConfigError, load_config
+from pyrepnix.reporting.diagnostics import print_diagnostic
 from pyrepnix.repository.detect import RepositoryContext, detect_repository
 from pyrepnix.setup import SetupError, SetupPlan, apply_plan, build_plan, prepare_plan
 
@@ -32,7 +33,7 @@ def run_sync(
 ) -> int:
     """Preflight every repository and ask once before applying independent setup plans."""
     if not roots:
-        print("pyrepnix: sync requires explicit repository directories.", file=sys.stderr)
+        print_diagnostic("pyrepnix: sync requires explicit repository directories.", file=sys.stderr)
         return 2
     plans: list[tuple[RepositoryContext, Config, SetupPlan]] = []
     seen: set[Path] = set()
@@ -45,29 +46,33 @@ def run_sync(
             ctx, config, plan = _target_plan(root, select)
             prepare_plan(ctx, plan, require_installer=not (ci or dry_run))
         except (ConfigError, SetupError, OSError, ValueError, TypeError, AttributeError, RuntimeError) as error:
-            print(f"pyrepnix: {requested}: {error}. Sync refused before applying any changes.", file=sys.stderr)
+            print_diagnostic(
+                f"pyrepnix: {requested}: {error}. Sync refused before applying any changes.", file=sys.stderr
+            )
             return 2
         plans.append((ctx, config, plan))
 
     pending = 0
     for ctx, _, plan in plans:
-        print(f"Repository: {ctx.root}")
-        print(render(plan))
+        print_diagnostic(f"Repository: {ctx.root}")
+        print_diagnostic(render(plan))
         if plan.has_pending_steps:
             pending += 1
-    print(f"Sync: {pending} of {len(plans)} repositories have pending setup steps.")
+    print_diagnostic(f"Sync: {pending} of {len(plans)} repositories have pending setup steps.")
     if ci:
         return int(bool(pending))
     if dry_run or not pending:
         return 0
     if not yes:
         if not sys.stdin.isatty():
-            print("pyrepnix: pass --yes to sync without a terminal, or --dry-run to preview.", file=sys.stderr)
+            print_diagnostic(
+                "pyrepnix: pass --yes to sync without a terminal, or --dry-run to preview.", file=sys.stderr
+            )
             return 2
         try:
             answer = input("Apply these plans? [y/N] ")
         except (EOFError, KeyboardInterrupt):
-            print()
+            print_diagnostic()
             return 1
         if answer.strip().lower() not in ("y", "yes"):
             return 1
@@ -81,13 +86,15 @@ def run_sync(
                 raise SetupError("repository changed since the preview; run sync again")
             prepare_plan(fresh_ctx, fresh_plan)
         except (ConfigError, SetupError, OSError, ValueError, TypeError, AttributeError, RuntimeError) as error:
-            print(f"pyrepnix: {ctx.root}: {error}. Sync refused before applying any changes.", file=sys.stderr)
+            print_diagnostic(
+                f"pyrepnix: {ctx.root}: {error}. Sync refused before applying any changes.", file=sys.stderr
+            )
             return 2
 
     for ctx, config, plan in plans:
-        print(f"Applying setup to {ctx.root}")
+        print_diagnostic(f"Applying setup to {ctx.root}")
         code = apply_plan(ctx, config, plan, yes=True, render=render)
         if code:
-            print(f"pyrepnix: sync stopped at {ctx.root}; review the results above.", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: sync stopped at {ctx.root}; review the results above.", file=sys.stderr)
             return code
     return 0

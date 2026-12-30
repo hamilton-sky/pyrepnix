@@ -8,6 +8,17 @@ It is a Python port of [**RepNix**](https://github.com/zakaihamilton/repnix) by 
 
 pyrepnix orchestrates the tools you choose. It does not replace ruff, mypy, pytest, coverage.py, Bandit, pip-audit, or anything else you already run.
 
+## Workspace verification
+
+Use `pyrepnix audit --scopes` to see detected capabilities and ranked suggestions for each package. `pyrepnix explain lint` shows why a category applies. Both inspect configuration without running providers. `pyrepnix graph` lists local dependencies from consumer to dependency. These commands support `--format json`.
+
+- [Require evidence for scoped checks](docs/verification.md) with `pyrepnix check --strict`. Explicit member requirements for lint, format, types, tests and property testing also enforce evidence on ordinary runs.
+- Use `pyrepnix check monorepo` to find incompatible dependency pins and conflicting Python requirements. Add `[tool.pyrepnix.workspace]` for full checks. Set `check-dependency-consistency` or `check-python-versions` to false to disable either check. This compares declarations in the checkout and does not resolve the entire dependency environment.
+- [Inspect the built package](docs/artifacts.md) with `pyrepnix check package-health --build` on a trusted checkout. Installation and imports require additional opt-in settings.
+- [Preview GitHub Actions](docs/github-actions.md) with `pyrepnix setup --ci github --plan`. Read about [setup recovery](docs/transactions.md) and [diagnostic redaction](docs/diagnostic-safety.md).
+
+Under `[tool.pyrepnix.policies.coverage]`, set `branches` or `changed-lines` to a percentage from 0 to 100 to require coverage.py JSON evidence. Changed lines are executable lines added in Python source files compared with HEAD, or with the merge base for `check coverage --changed BASE`. New untracked source files are included. A changed source file missing from the report produces an incomplete check. A renamed file may count as newly added.
+
 ## Get started
 
 Install with **Python 3.10+** using `pipx install pyrepnix` or `uv tool install pyrepnix`. From a Python project you trust, try these commands in order.
@@ -100,7 +111,7 @@ pyrepnix sync ./api ./worker --select ruff pytest
 
 Give `sync` explicit, non-overlapping directories relative to `-C` or the current directory. Put provider IDs after the paths. The default selection uses each project's recommendations. Review mode shows each plan and asks once. For unattended application to trusted projects, pass `--yes`. Both `--ci` and `--dry-run` are read-only and reject `--yes`. Manual steps count as pending in CI.
 
-Before applying changes, sync checks all the targets. It stops at the first installation failure and leaves previously completed repositories in place. If an installer fails, pyrepnix restores its own edits to `pyproject.toml` when the file still matches what it wrote. It preserves intervening changes and prints recovery instructions. Review the manifest, lockfiles and environment for changes made by the installer.
+Before applying changes, sync checks all the targets. It stops at the first installation failure and leaves previously completed repositories in place. If an installer fails, pyrepnix attempts [transaction recovery](docs/transactions.md) for managed edits and supported lockfiles. It preserves intervening changes and prints recovery instructions. Review the manifest, lockfiles and environment for changes made by the installer.
 
 ### Exit codes
 
@@ -128,6 +139,7 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | `property-testing` | Property-based testing | Hypothesis (runs inside pytest) |
 | `api-compatibility` | Breaking public API changes | Static Python signature comparison |
 | `performance` | Benchmark slowdowns | Run pytest-benchmark or compare saved JSON reports |
+| `monorepo` | Workspace dependency and Python requirements | Built-in consistency check |
 | `architecture` | Import boundaries | Import Linter |
 | `secrets` | Committed credentials | Gitleaks |
 | `licenses` | License policy | pip-licenses (with your allow/deny lists) |

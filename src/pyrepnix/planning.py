@@ -17,6 +17,7 @@ from pyrepnix.providers.probes import plan_probe
 from pyrepnix.providers.testing import hypothesis_scopes
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.repository.impact import scope_impact
+from pyrepnix.repository.scopes import scope_of
 
 ROOT_CONFIG_FILES = frozenset(
     {
@@ -350,7 +351,7 @@ def plan_tasks(
         and (
             config.mode(c) == "required"
             or (
-                c in ("property-testing", "api-compatibility", "performance")
+                c in ("property-testing", "api-compatibility", "performance", "monorepo")
                 and wanted is not None
                 and any(config.mode(c, path) != "off" for path in paths)
             )
@@ -362,10 +363,23 @@ def plan_tasks(
                 continue
             if wanted is not None and category not in wanted:
                 continue
+            if affected is not None:
+                if category in ("tests", "property-testing") and scope.path not in affected:
+                    continue
+                if category in ("lint", "format") and not any(
+                    p.endswith((".py", ".pyi")) and scope_of(p, ctx.scopes) == scope.path for p in kept
+                ):
+                    continue
             if category not in covered or (
                 category in scoped_tests and workspace and scope.path not in scoped_tests[category]
             ):
                 missing.append(f"{category}@{scope.path}")
+    if (
+        config.package_build
+        and (wanted is None or "package-health" in wanted)
+        and not any(task.id == "package-artifacts" for task in tasks)
+    ):
+        missing.append("package-health/build")
     return tasks, missing
 
 

@@ -14,12 +14,14 @@ from typing import Any
 
 from pyrepnix.audit import run_audit
 from pyrepnix.config.settings import Config, suggest
+from pyrepnix.github_actions import WORKFLOW_PATH, workflow
 from pyrepnix.providers.base import REPLACED_BY_TEST_COMMAND, Provider, detect, provider_applies
 from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID
 from pyrepnix.providers.targets import source_targets
+from pyrepnix.reporting.diagnostics import print_diagnostic
 from pyrepnix.repository.detect import RepositoryContext
-from pyrepnix.repository.files import write_atomic
 from pyrepnix.repository.toml import TOMLDecodeError, loads_toml
+from pyrepnix.repository.transaction import SetupTransaction, TransactionError, snapshot
 from pyrepnix.runners.command import run_command
 
 CONFLICT_PAIRS = (
@@ -65,9 +67,12 @@ class SetupPlan:
     conflicts: list[dict[str, Any]] = field(default_factory=list)
     files: dict[str, str | None] = field(default_factory=dict)
 
+    ci: str | None = None
+    workflow_text: str | None = None
+
     @property
     def nothing_to_add(self) -> bool:
-        return not self.packages and not self.sections
+        return not self.packages and not self.sections and self.workflow_text is None
 
     @property
     def has_pending_steps(self) -> bool:
@@ -88,13 +93,15 @@ class SetupPlan:
             "conflicts": self.conflicts,
             "files": self.files,
             "nothingToAdd": self.nothing_to_add,
+            **({"ci": self.ci, "workflow": self.workflow_text} if self.ci else {}),
         }
 
 
 def _sha256(ctx: RepositoryContext, rel: str) -> str | None:
     try:
-        return hashlib.sha256((ctx.root / rel).read_bytes()).hexdigest()
-    except OSError:
+        content = snapshot(ctx.root, rel).content
+        return hashlib.sha256(content).hexdigest() if content is not None else None
+    except TransactionError:
         return None
 
 
@@ -169,7 +176,7 @@ def _manual_reason(provider: Provider, reasons: dict[str, str]) -> str:
     return reasons.get(provider.id, NO_CONFIG_FALLBACK)
 
 
-def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None) -> SetupPlan:
+def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None, *, ci: str | None = None) -> SetupPlan:
     report = run_audit(ctx, config)
     reasons = {r.provider: r.reason for r in report.recommendations}
     if select is None:
@@ -259,6 +266,21 @@ def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None)
     for name in ENV_FILES:
         if name in ctx.files:
             plan.files[name] = _sha256(ctx, name)
+    if ci is not None:
+        if ci != "github":
+            raise SetupError("unknown CI integration")
+        plan.ci = ci
+        try:
+            existing = snapshot(ctx.root, WORKFLOW_PATH).content
+        except TransactionError as error:
+            plan.conflicts.append({"providers": [], "reason": str(error)})
+        else:
+            desired = workflow(ctx)
+            plan.files[WORKFLOW_PATH] = hashlib.sha256(existing).hexdigest() if existing is not None else None
+            if existing is None:
+                plan.workflow_text = desired
+            elif existing != desired.encode("utf-8"):
+                plan.conflicts.append({"providers": [], "reason": f"{WORKFLOW_PATH} exists with different content"})
     return plan
 
 
@@ -282,7 +304,10 @@ def load_saved_plan(ctx: RepositoryContext, config: Config, path: Path) -> Setup
     if select is not None and not (isinstance(select, list) and all(isinstance(i, str) for i in select)):
         raise SetupError("the saved plan's select must be null or a list of provider ids.")
     saved_files = data.get("files")
-    allowed = ("pyproject.toml", *ENV_FILES)
+    ci = data.get("ci")
+    if ci is not None and ci != "github":
+        raise SetupError("the saved plan has an unsupported CI integration.")
+    allowed = ("pyproject.toml", *ENV_FILES, *((WORKFLOW_PATH,) if ci else ()))
     if (
         not isinstance(saved_files, dict)
         or "pyproject.toml" not in saved_files
@@ -292,14 +317,14 @@ def load_saved_plan(ctx: RepositoryContext, config: Config, path: Path) -> Setup
     for name in allowed:
         if _sha256(ctx, name) != saved_files.get(name):
             raise SetupError(f"{name} changed since the plan was saved; make a new plan.")
-    plan = build_plan(ctx, config, select)
+    plan = build_plan(ctx, config, select, ci=ci)
     if plan.to_dict() != data:
         raise SetupError("the repository changed since the plan was saved, or the file was edited; make a new plan.")
     return plan
 
 
 def _refuse(message: str) -> int:
-    print(f"pyrepnix: {message}", file=sys.stderr)
+    print_diagnostic(f"pyrepnix: {message}", file=sys.stderr)
     return 2
 
 
@@ -343,19 +368,18 @@ class PreparedSetup:
     install: list[str] | None
     old_bytes: bytes | None
     new_bytes: bytes
+    edits: tuple[tuple[str, bytes | None, bytes], ...] = ()
 
 
 def _check_plan_files(ctx: RepositoryContext, plan: SetupPlan) -> None:
     if plan.root != str(ctx.root):
         raise SetupError("the plan belongs to another repository, nothing was changed.")
-    for name in ("pyproject.toml", *ENV_FILES):
-        path = ctx.root / name
+    for name in ("pyproject.toml", *ENV_FILES, *((WORKFLOW_PATH,) if plan.ci else ())):
         try:
-            actual = hashlib.sha256(path.read_bytes()).hexdigest()
-        except FileNotFoundError:
-            actual = None
-        except OSError as error:
-            raise SetupError(f"cannot read {name}, nothing was changed: {error}") from error
+            content = snapshot(ctx.root, name).content
+            actual = hashlib.sha256(content).hexdigest() if content is not None else None
+        except TransactionError as error:
+            raise SetupError(f"{error}, nothing was changed.") from error
         if actual != plan.files.get(name):
             raise SetupError(f"{name} changed since the plan was built; make a new plan.")
 
@@ -396,37 +420,46 @@ def prepare_plan(ctx: RepositoryContext, plan: SetupPlan, *, require_installer: 
         if problem:
             raise SetupError(f"{problem}; nothing was changed.")
         new_bytes = new_text.encode("utf-8")
-    return PreparedSetup(install, old_bytes, new_bytes)
+    edits = ((WORKFLOW_PATH, None, plan.workflow_text.encode("utf-8")),) if plan.workflow_text else ()
+    return PreparedSetup(install, old_bytes, new_bytes, edits)
 
 
-def _rollback_sections(path: Path, prepared: PreparedSetup, plan: SetupPlan) -> str:
-    """Undo only our append when the complete post-write file is still present."""
-    problem = None
+def _installer_failed(ctx: RepositoryContext, plan: SetupPlan, transaction: SetupTransaction, reason: str) -> int:
+    messages = []
+    manager_files = {
+        "uv": ("uv.lock",),
+        "poetry": ("poetry.lock",),
+        "pdm": ("pdm.lock",),
+        "pipenv": ("Pipfile", "Pipfile.lock"),
+    }.get(ctx.env_manager, ())
+    intact = False
     try:
-        if path.is_symlink() or not path.is_file() or path.read_bytes() != prepared.new_bytes:
-            problem = "pyproject.toml changed after the append"
-        elif prepared.old_bytes is None:
-            path.unlink()
-        else:
-            problem = write_atomic(path, prepared.new_bytes, prepared.old_bytes)
-    except OSError as error:
-        problem = str(error)
-    if problem:
+        intact = snapshot(ctx.root, "pyproject.toml") == transaction.expected["pyproject.toml"]
+    except TransactionError as error:
+        messages.append(f"Could not safely inspect pyproject.toml ({error}).")
+    if not intact:
         tables = ", ".join(f"[{s.table}]" for s in plan.sections)
-        return (
-            f"Could not safely roll back the appended sections ({problem}). "
-            f"Review pyproject.toml and remove the additions ({tables}) if appropriate."
-        )
-    return "Rolled back the appended sections in pyproject.toml."
-
-
-def _installer_failed(ctx: RepositoryContext, plan: SetupPlan, prepared: PreparedSetup, reason: str) -> int:
-    recovery = _rollback_sections(ctx.root / "pyproject.toml", prepared, plan) if plan.sections else ""
+        messages.append(f"Could not safely roll back installer changes; review pyproject.toml ({tables}).")
+    for name in ("pyproject.toml", *ENV_FILES):
+        try:
+            state = snapshot(ctx.root, name)
+            if state == transaction.expected[name]:
+                continue
+            if intact and name in manager_files:
+                backup = transaction.backup(name, state, "post-installer")
+                messages.append(f"Saved post-installer {name} to {backup}.")
+                transaction.expected[name] = state
+            else:
+                backup = transaction.backup(name, transaction.original[name], "original")
+                messages.append(f"Preserved {name}; saved original state to {backup}.")
+        except (OSError, TransactionError) as error:
+            messages.append(f"Could not safely back up {name} ({error}); leaving it untouched.")
+    messages.extend(transaction.rollback())
     changed = [name for name in ("pyproject.toml", *ENV_FILES) if _sha256(ctx, name) != plan.files.get(name)]
     review = ", ".join(changed) if changed else "dependency files"
     return _refuse(
         f"`{' '.join(plan.install_argv or [])}` failed ({reason}). "
-        f"{recovery + ' ' if recovery else ''}"
+        f"{' '.join(messages)} "
         f"Review {review} and your virtual environment for partial installer changes before retrying."
     )
 
@@ -448,10 +481,10 @@ def apply_plan(
     except SetupError as error:
         return _refuse(str(error))
     if plan.nothing_to_add:
-        print(render(plan) if plan.manual else "Nothing left to add.")
+        print_diagnostic(render(plan) if plan.manual else "Nothing left to add.")
         return 0
 
-    print(render(plan))
+    print_diagnostic(render(plan))
     if not yes:
         if not sys.stdin.isatty():
             return _refuse(
@@ -460,7 +493,7 @@ def apply_plan(
         try:
             answer = input("Apply this plan? [y/N] ")
         except (EOFError, KeyboardInterrupt):
-            print()
+            print_diagnostic()
             return 1
         if answer.strip().lower() not in ("y", "yes"):
             return 1
@@ -472,25 +505,65 @@ def apply_plan(
         return _refuse(str(error))
     if (plan.sections or prepared.install) and path.is_symlink():
         return _refuse("pyproject.toml is a symlink; refusing to rewrite it, nothing was changed.")
-    if plan.sections:
-        problem = write_atomic(path, prepared.old_bytes, prepared.new_bytes)
-        if problem:
-            return _refuse(problem)
-        print("Added to pyproject.toml: " + ", ".join(f"[{s.table}]" for s in plan.sections))
+    try:
+        transaction = SetupTransaction(
+            ctx.root, ("pyproject.toml", *ENV_FILES, *(name for name, _, _ in prepared.edits))
+        )
+    except TransactionError as error:
+        return _refuse(str(error))
+    try:
+        for name in ("pyproject.toml", *ENV_FILES):
+            content = transaction.original[name].content
+            actual = hashlib.sha256(content).hexdigest() if content is not None else None
+            if actual != plan.files.get(name):
+                raise TransactionError(f"{name} changed since the plan was built")
+        for name, old, _ in prepared.edits:
+            if transaction.original[name].content != old:
+                raise TransactionError(f"{name} changed since the plan was built")
+        if plan.sections:
+            transaction.write("pyproject.toml", prepared.old_bytes, prepared.new_bytes)
+            print_diagnostic("Added to pyproject.toml: " + ", ".join(f"[{s.table}]" for s in plan.sections))
+        for name, old, new in prepared.edits:
+            transaction.write(name, old, new)
+            print_diagnostic(f"Added {name}")
+        if transaction.observe() != transaction.expected:
+            raise TransactionError("tracked files changed before installation")
+    except (TransactionError, KeyboardInterrupt) as error:
+        return _refuse(f"{error or 'interrupted'}. {' '.join(transaction.rollback())}")
     if prepared.install is not None:
         try:
             result = run_command(prepared.install, ctx.root, float(config.timeout_seconds))
         except KeyboardInterrupt:
-            print()
-            return _installer_failed(ctx, plan, prepared, "interrupted")
+            print_diagnostic()
+            return _installer_failed(ctx, plan, transaction, "interrupted")
         if result.spawn_error or result.timed_out or result.exit_code != 0:
             reason = result.spawn_error or ("timed out" if result.timed_out else f"exit code {result.exit_code}")
-            print(result.output, file=sys.stderr)
-            return _installer_failed(ctx, plan, prepared, reason)
-        print(f"Installed: {', '.join(plan.packages)}")
+            print_diagnostic(result.output, file=sys.stderr)
+            return _installer_failed(ctx, plan, transaction, reason)
+        try:
+            observed = transaction.observe()
+            content = observed["pyproject.toml"].content
+            if content is not None:
+                project = loads_toml(content.decode("utf-8"))
+                for section in plan.sections:
+                    expected = loads_toml(section.text)
+                    project_part = project
+                    for key in section.table.split("."):
+                        project_part = project_part[key]
+                        expected = expected[key]
+                    if any(project_part.get(key) != value for key, value in expected.items()):
+                        raise TransactionError(f"installer changed [{section.table}]")
+            elif plan.sections:
+                raise TransactionError("installer removed pyproject.toml")
+            for name, _, _ in prepared.edits:
+                if observed[name] != transaction.expected[name]:
+                    raise TransactionError(f"{name} changed during installation")
+        except (TransactionError, TOMLDecodeError, UnicodeDecodeError, KeyError, TypeError, AttributeError) as error:
+            return _installer_failed(ctx, plan, transaction, f"invalid post-installation state: {error}")
+        print_diagnostic(f"Installed: {', '.join(plan.packages)}")
     elif plan.install_manual:
-        print(f"Manual step: {plan.install_manual}")
+        print_diagnostic(f"Manual step: {plan.install_manual}")
     for item in plan.manual:
-        print(f"Manual step: {item}")
-    print("Done.")
+        print_diagnostic(f"Manual step: {item}")
+    print_diagnostic("Done.")
     return 0

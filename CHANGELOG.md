@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (2026-12-30)
+
+- Verify required member lint, formatting, typing and test coverage. Exit 2 when execution evidence is missing. Add `check --strict` and branch and changed-line coverage budgets.
+- Inspect workspace roles, recommendations, local dependencies and version conflicts with `audit --scopes`, `explain`, `graph` and `check monorepo`.
+- Recover setup transactions, preview GitHub Actions workflows, and write step summaries. Redact diagnostic output and bound subprocess capture.
+- Build and inspect Python distributions with `check package-health --build`. Optionally install wheels and verify imports in a fresh environment.
+- Add packaging as a runtime dependency for Python version and requirement handling.
+
 ## 0.7.0 (2026-12-30)
 
 - Reuse static API checks and saved benchmark comparisons with `check --cache`. Changes to source membership, snapshots, reports or thresholds invalidate the relevant entries.

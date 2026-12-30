@@ -20,6 +20,11 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  compatibility:
+    needs: build
+    if: needs.build.outputs.release != 'none'
+    uses: ./.github/workflows/compatibility.yml
+
   build:
     name: build and test the package
     runs-on: ubuntu-latest
@@ -91,9 +96,9 @@ jobs:
 
   publish:
     name: publish to PyPI
-    needs: [ci, build]
+    needs: [ci, build, compatibility]
     if: >-
-      needs.ci.result == 'success' && needs.build.result == 'success' &&
+      needs.ci.result == 'success' && needs.compatibility.result == 'success' && needs.build.result == 'success' &&
       (needs.build.outputs.release == 'merge' || needs.build.outputs.release == 'tag')
     concurrency:
       group: publish-${{ needs.build.outputs.tag }}

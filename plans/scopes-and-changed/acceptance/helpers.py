@@ -56,6 +56,11 @@ class Repo:
             f"    fh.write(json.dumps({{'tool': {name!r}, 'argv': sys.argv[1:], 'cwd': rel}}) + '\\n')\n"
             f"by_cwd = {by_cwd or {}!r}\n"
             f"out, code = by_cwd.get(rel, ({stdout!r}, {exit_code!r}))\n"
+            f"if {name!r} == 'pytest' and code == 0:\n"
+            "    for arg in sys.argv[1:]:\n"
+            "        if arg.startswith('--junitxml='):\n"
+            "            with open(arg.split('=', 1)[1], 'w') as report:\n"
+            '                report.write(\'<testsuite tests="1"><testcase name="ok"/></testsuite>\')\n'
             "sys.stdout.write(out)\n"
             f"sys.stderr.write({stderr!r})\n"
             "sys.exit(code)\n",

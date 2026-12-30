@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,12 @@ class RepositoryContext:
     tox_ini: configparser.ConfigParser
     diagnostics: list[str] = field(default_factory=list)
     scopes: list[Scope] = field(default_factory=list)
+
+    @cached_property
+    def workspace_members(self) -> dict[str, RepositoryContext]:
+        from pyrepnix.repository.workspace import member_contexts
+
+        return member_contexts(self)
 
     @property
     def is_python(self) -> bool:
@@ -219,7 +226,10 @@ def _read_ini(path: Path) -> configparser.ConfigParser:
 
 def detect_repository(root: Path) -> RepositoryContext:
     root = root.resolve()
-    files = _walk(root)
+    return _context(root, _walk(root))
+
+
+def _context(root: Path, files: list[str], *, single_scope: bool = False) -> RepositoryContext:
     file_set = set(files)
     diagnostics: list[str] = []
     pyproject: dict[str, Any] = {}
@@ -236,8 +246,11 @@ def detect_repository(root: Path) -> RepositoryContext:
     for file in files:
         if file.endswith((".py", ".pyi")):
             (test_files if _is_test_file(file) else source_files).append(file)
-    scopes, scope_diagnostics = detect_scopes(root, pyproject, files, test_files)
-    diagnostics.extend(scope_diagnostics)
+    if single_scope:
+        scopes = [Scope(".", root.name, bool(test_files))]
+    else:
+        scopes, scope_diagnostics = detect_scopes(root, pyproject, files, test_files)
+        diagnostics.extend(scope_diagnostics)
     frameworks = sorted({fw for dep, fw in WEB_FRAMEWORKS.items() if dep in deps})
     if "manage.py" in file_set and "django" not in frameworks:
         frameworks.append("django")

@@ -20,6 +20,7 @@ from pyrepnix.fix import run_fix
 from pyrepnix.plugins import load_plugins, providers_for
 from pyrepnix.preview import preview, render_preview
 from pyrepnix.reporting import reporters
+from pyrepnix.reporting.diagnostics import print_diagnostic
 from pyrepnix.reporting.terminal import Painter, use_color
 from pyrepnix.repository.changes import ChangedFilesError, changed_files
 from pyrepnix.repository.detect import detect_repository
@@ -56,6 +57,12 @@ Run pyrepnix COMMAND --help for more examples.""",
     parser.add_argument("--version", action="version", version=f"pyrepnix {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, title="commands", metavar="command")
 
+    graph = sub.add_parser("graph", parents=[common], help="show local workspace dependencies")
+    graph.add_argument("--format", choices=("text", "json"), default="text")
+    explain = sub.add_parser("explain", parents=[common], help="explain coverage and recommendations for a category")
+    explain.add_argument("category", type=_category)
+    explain.add_argument("--format", choices=("text", "json"), default="text")
+
     snapshot = sub.add_parser("snapshot", parents=[common], help="save the configured public API for comparison")
     snapshot.add_argument("kind", choices=("api",))
     snapshot.add_argument("--overwrite", action="store_true", help="replace a previous API snapshot")
@@ -87,6 +94,7 @@ Run pyrepnix COMMAND --help for more examples.""",
     sync.add_argument("--yes", action="store_true", help="apply all reviewed plans without prompting")
 
     audit = sub.add_parser("audit", parents=[common], help="see existing checks and gaps (read-only)")
+    audit.add_argument("--scopes", action="store_true", help="include coverage for each workspace member")
     audit.add_argument("--details", action="store_true", help="show detection evidence and all recommendations")
     audit.add_argument("--format", choices=("text", "json", "markdown"), default="text")
 
@@ -108,6 +116,8 @@ Put the category before --changed. Run pyrepnix categories for the full list.
 Exit codes are 0 for success, 1 for findings and 2 for an incomplete check.""",
     )
     check.add_argument("category", nargs="?", type=_category, help="run one category, such as lint or tests")
+    check.add_argument("--strict", action="store_true", help="require verifiable coverage for selected scopes")
+    check.add_argument("--build", action="store_true", help="build and inspect distributions for package-health")
     check.add_argument("--dashboard", action="store_true", help="browse the current full check alongside recorded runs")
     check.add_argument("--cache", action="store_true", help="reuse eligible unchanged local checks")
     check.add_argument("--record", action="store_true", help="save a full check summary for history and dashboard")
@@ -173,10 +183,11 @@ Run pyrepnix categories to find provider IDs. Setup asks before changing files."
     )
     setup.add_argument("--apply-plan", type=Path, metavar="FILE", help="apply a plan saved with --plan --format json")
     setup.add_argument("--interactive", action="store_true", help="choose providers and review changes in a terminal")
+    setup.add_argument("--ci", choices=("github",), help="include a GitHub Actions workflow")
     setup.add_argument("--yes", action="store_true", help="apply the plan without asking")
 
     categories = sub.add_parser("categories", parents=[common], help="list category names and provider IDs")
-    for command in (categories, audit, check):
+    for command in (categories, audit, check, explain):
         command.add_argument(
             "--plugin",
             action="append",
@@ -205,7 +216,7 @@ def _emit(text: str, output: Path | None) -> None:
 def _categories(config: Config) -> int:
     for cid, (label, description) in CATEGORIES.items():
         providers = ", ".join(p.id for p in providers_for(config) if cid in p.categories)
-        print(f"{cid:<18}{label} — {description}\n{'':18}Providers: {providers}")
+        print_diagnostic(f"{cid:<18}{label} — {description}\n{'':18}Providers: {providers}")
     return 0
 
 
@@ -215,17 +226,27 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(argv)
-    if args.command == "setup" and args.interactive and (args.plan or args.apply_plan or args.select or args.yes):
-        parser.error("--interactive cannot be combined with --plan, --apply-plan, --select or --yes")
+    if (
+        args.command == "setup"
+        and args.interactive
+        and (args.plan or args.apply_plan or args.select or args.yes or args.ci)
+    ):
+        parser.error("--interactive cannot be combined with --plan, --apply-plan, --select, --ci or --yes")
     if args.command == "sync" and args.yes and (args.dry_run or args.ci):
         parser.error("--yes cannot be combined with --dry-run or --ci")
     if args.command == "setup" and args.format is not None and not args.plan:
         parser.error("--format is only accepted with --plan")
     if args.command == "setup" and args.yes and args.plan:
         parser.error("--yes cannot be combined with --plan")
-    if args.command == "setup" and args.apply_plan is not None and (args.plan or args.select is not None):
-        parser.error("--apply-plan cannot be combined with --plan or --select")
+    if args.command == "setup" and args.apply_plan is not None and (args.plan or args.select is not None or args.ci):
+        parser.error("--apply-plan cannot be combined with --plan, --select or --ci")
     if args.command == "check":
+        if args.build and (
+            args.category not in (None, "package-health")
+            or args.probes is not None
+            or args.isolated_imports is not None
+        ):
+            parser.error("--build requires package-health or a full check")
         if args.cache and (args.plan or args.write_baseline or args.prune_baseline):
             parser.error("--cache cannot be combined with --plan or baseline writes")
         if args.dashboard and (args.format != "text" or args.output or args.details or args.only_new):
@@ -262,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
 
     root = getattr(args, "cwd", Path.cwd()).resolve()
     if not root.is_dir():
-        print(f"pyrepnix: {root} is not a directory", file=sys.stderr)
+        print_diagnostic(f"pyrepnix: {root} is not a directory", file=sys.stderr)
         return EXIT_ERROR
     if args.command == "ci-timing":
         if args.max_wall_seconds is not None and args.max_wall_seconds <= 0:
@@ -284,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
                 timing["budget"] = {"maxWallMs": limit, "exceeded": timing["wallMs"] > limit}
             _emit(reporters.render_json(timing) if args.format == "json" else ci_timing.render(timing), args.output)
         except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
-            print(f"pyrepnix: could not analyze CI timing: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: could not analyze CI timing: {error}", file=sys.stderr)
             return EXIT_ERROR
         return int(timing.get("budget", {}).get("exceeded", False))
 
@@ -299,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
                     reporters.render_json(history.trend(runs)) if args.format == "json" else history.render(runs), None
                 )
         except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
-            print(f"pyrepnix: could not read history: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: could not read history: {error}", file=sys.stderr)
             return EXIT_ERROR
         return 0
     if args.command in ("setup", "sync"):
@@ -324,14 +345,35 @@ def main(argv: list[str] | None = None) -> int:
                 if diagnostic.startswith("pyproject.toml"):
                     raise ConfigError(diagnostic)
         config = load_config(root, ctx.pyproject, [s.path for s in ctx.scopes])
+        if args.command == "graph":
+            from pyrepnix.repository.workspace import graph, render_graph
+
+            data = graph(ctx)
+            _emit(reporters.render_json(data) if args.format == "json" else render_graph(data), None)
+            return 0
+        if args.command == "check":
+            config.strict |= args.strict
+            config.workspace_enabled |= args.category == "monorepo"
+            config.package_build |= args.build
+            config.coverage_base = args.changed or None
         if getattr(args, "plugin", None):
             config.plugins = load_plugins(args.plugin, config)
         if args.command == "categories":
             return _categories(config)
+        if args.command == "explain" or (args.command == "audit" and args.scopes):
+            from pyrepnix.audit import explain, render_insights, scope_report
+            from pyrepnix.core.redaction import redact_text
+
+            insights = explain(ctx, config, args.category) if args.command == "explain" else scope_report(ctx, config)
+            _emit(
+                reporters.render_json(insights) if args.format == "json" else redact_text(render_insights(insights)),
+                None,
+            )
+            return EXIT_ERROR if insights.get("missingRequired") else 0
         if args.command == "audit":
             report = run_audit(ctx, config)
     except ConfigError as error:
-        print(f"pyrepnix: invalid configuration: {error}", file=sys.stderr)
+        print_diagnostic(f"pyrepnix: invalid configuration: {error}", file=sys.stderr)
         return EXIT_ERROR
     if args.command == "audit":
         if args.format == "json":
@@ -343,7 +385,9 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR if report.missing_required else 0
 
     if not ctx.is_python:
-        print("pyrepnix: no Python project found here (no pyproject.toml, setup.py, or .py files).", file=sys.stderr)
+        print_diagnostic(
+            "pyrepnix: no Python project found here (no pyproject.toml, setup.py, or .py files).", file=sys.stderr
+        )
         return EXIT_ERROR
     if args.command == "snapshot":
         from pyrepnix.providers.regressions import RegressionError, write_api_snapshot
@@ -351,21 +395,21 @@ def main(argv: list[str] | None = None) -> int:
         try:
             path = write_api_snapshot(root, config, overwrite=args.overwrite)
         except (OSError, RegressionError, ValueError) as error:
-            print(f"pyrepnix: could not save API snapshot: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: could not save API snapshot: {error}", file=sys.stderr)
             return EXIT_ERROR
-        print(f"Saved API snapshot to {path}")
+        print_diagnostic(f"Saved API snapshot to {path}")
         return 0
     if args.command == "fix":
         try:
             fixed = run_fix(ctx, config, args.category, check=not args.no_check)
         except BaselineError as error:
-            print(f"pyrepnix: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: {error}", file=sys.stderr)
             return EXIT_ERROR
         if not fixed.fixers:
-            print("Nothing to fix.")
+            print_diagnostic("Nothing to fix.")
             return 0
         for fixer in fixed.fixers:
-            print(("ok  " if fixer.ok else "FAIL") + " " + fixer.message)
+            print_diagnostic(("ok  " if fixer.ok else "FAIL") + " " + fixer.message)
         if fixed.check is not None:
             _emit(reporters.render_check(fixed.check, paint), None)
         return fixed.exit_code
@@ -379,9 +423,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.apply_plan is not None:
                 setup_plan = load_saved_plan(ctx, config, args.apply_plan)
             else:
-                setup_plan = build_plan(ctx, config, select)
+                setup_plan = build_plan(ctx, config, select, ci=args.ci)
         except SetupError as error:
-            print(f"pyrepnix: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: {error}", file=sys.stderr)
             return EXIT_ERROR
         if not args.plan:
             return apply_plan(
@@ -398,9 +442,11 @@ def main(argv: list[str] | None = None) -> int:
         try:
             changed = changed_files(root, args.changed or None, float(config.timeout_seconds))
         except ChangedFilesError as error:
-            print(f"pyrepnix: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: {error}", file=sys.stderr)
             if args.changed in CATEGORY_IDS and not args.category:
-                print(f"To check a category, use `pyrepnix check {args.changed} --changed`.", file=sys.stderr)
+                print_diagnostic(
+                    f"To check a category, use `pyrepnix check {args.changed} --changed`.", file=sys.stderr
+                )
             return EXIT_ERROR
     if args.plan:
         try:
@@ -410,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
             plan = preview(tasks, missing, changed, args.history)
             _emit(reporters.render_json(plan) if args.format == "json" else render_preview(plan), args.output)
         except (ConfigError, OSError, ValueError, RecursionError) as error:
-            print(f"pyrepnix: could not produce check plan: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: could not produce check plan: {error}", file=sys.stderr)
             return EXIT_ERROR
         blocked = any(row.get("blockedReason") for row in plan["tasks"])
         return EXIT_ERROR if missing or blocked or any(t.unavailable and not t.skip for t in tasks) else 0
@@ -426,9 +472,10 @@ def main(argv: list[str] | None = None) -> int:
             base=args.changed or None,
             provenance=args.format == "json" or args.record or args.dashboard,
             cache=args.cache,
+            verify_previous=args.write_baseline or args.prune_baseline,
         )
     except (ConfigError, BaselineError) as error:
-        print(f"pyrepnix: {error}", file=sys.stderr)
+        print_diagnostic(f"pyrepnix: {error}", file=sys.stderr)
         return EXIT_ERROR
 
     if args.record or args.dashboard:
@@ -441,19 +488,21 @@ def main(argv: list[str] | None = None) -> int:
                 dashboard.display([summary, *previous], paint)
                 return run.exit_code
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
-            print(f"pyrepnix: could not record or display check: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: could not record or display check: {error}", file=sys.stderr)
             return EXIT_ERROR
     if args.write_baseline or args.prune_baseline:
         if run.exit_code == EXIT_ERROR:
-            print(reporters.render_check(run, paint), file=sys.stderr)
-            print("pyrepnix: Check incomplete. Baseline unchanged.", file=sys.stderr)
+            print_diagnostic(reporters.render_check(run, paint), file=sys.stderr)
+            print_diagnostic("pyrepnix: Check incomplete. Baseline unchanged.", file=sys.stderr)
             return EXIT_ERROR
         try:
             count = write_baseline(root, config.baseline_path, run.results, prune_only=args.prune_baseline)
         except BaselineError as error:
-            print(f"pyrepnix: {error}", file=sys.stderr)
+            print_diagnostic(f"pyrepnix: {error}", file=sys.stderr)
             return EXIT_ERROR
-        print(f"Wrote {count} finding{'s' if count != 1 else ''} to {config.baseline_path}.", file=sys.stderr)
+        print_diagnostic(
+            f"Wrote {count} finding{'s' if count != 1 else ''} to {config.baseline_path}.", file=sys.stderr
+        )
         return 0
 
     if args.format == "json":
@@ -468,11 +517,15 @@ def main(argv: list[str] | None = None) -> int:
         text = reporters.render_check(run, paint, details=args.details, only_new=args.only_new)
     try:
         _emit(text, args.output)
+        if args.format == "github":
+            from pyrepnix.github_actions import append_step_summary
+
+            append_step_summary(reporters.render_markdown(run, only_new=args.only_new))
     except OSError as error:
-        print(f"pyrepnix: could not write report: {error}", file=sys.stderr)
+        print_diagnostic(f"pyrepnix: could not write report: {error}", file=sys.stderr)
         return EXIT_ERROR
     if args.output is not None and args.format != "text":
-        print(reporters.render_check(run, paint, details=False, only_new=args.only_new), file=sys.stderr)
+        print_diagnostic(reporters.render_check(run, paint, details=False, only_new=args.only_new), file=sys.stderr)
     return run.exit_code
 
 

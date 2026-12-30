@@ -57,6 +57,7 @@ class Outcome:
     commands: list[CommandResult] = field(default_factory=list)
     test_counts: TestCounts | None = None
     message: str | None = None
+    observed_test_call: bool = False
 
 
 Runner = Callable[[RunInput], Outcome]

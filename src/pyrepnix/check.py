@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pyrepnix import __version__
+from pyrepnix import __version__, verification
 from pyrepnix.config.baseline import matches_test_result, missing_baseline_checks, read_baseline_entries
 from pyrepnix.config.settings import Config, CustomCheck
 from pyrepnix.core.categories import CATEGORY_IDS
@@ -140,7 +140,7 @@ def _provider_id(task: Task) -> str:
 
 
 def _execute(
-    task: Task, ctx: RepositoryContext, config: Config, tmp: Path, force_fresh: bool = False
+    task: Task, ctx: RepositoryContext, config: Config, tmp: Path, force_fresh: bool = False, verify: bool = False
 ) -> list[HealthResult]:
     slow = task.category in TEST_CATEGORIES or task.category == "coverage"
     timeout = float(config.tests_timeout_seconds if slow else config.timeout_seconds)
@@ -197,21 +197,25 @@ def _execute(
                 RunInput(
                     ctx,
                     config,
-                    task.command,
+                    verification.observed_command(task, task.command) if verify else task.command,
                     timeout,
                     task_tmp,
                     task.scope,
                     task.paths,
                     task.require_property,
-                    force_fresh=force_fresh,
+                    force_fresh=force_fresh or (verify and task.id in ("ruff", "ruff-format")),
                 )
             )
             if any(task.provider is plugin for plugin in config.plugins):
                 validate_outcome(task.provider, outcome)
                 task.diagnostic["plugin"] = True
         results = [_result(task, outcome, ctx, config)]
+        if verify:
+            verification.collect(task, outcome, results[0], ctx, config)
         if task.tests is not None and tests_outcome is not None:
             results.insert(0, _result(task.tests, tests_outcome, ctx, config))
+            if verify:
+                verification.collect(task.tests, tests_outcome, results[0], ctx, config)
         return results
     except (Exception, SystemExit) as error:  # broken parsers or plugin results must not take down the run
         return [
@@ -222,6 +226,8 @@ def _execute(
 
 def _result(task: Task, outcome: Outcome, ctx: RepositoryContext, config: Config) -> HealthResult:
     provider = _provider_id(task)
+    if any(c.truncated for c in outcome.commands):
+        outcome.error = "Provider output exceeded the capture limit. Evidence is incomplete."
     duration = sum(c.duration_ms for c in outcome.commands)
     command = outcome.commands[0].args if outcome.commands else None
     # Keep the replay command stable. The complete argv (including the private
@@ -304,9 +310,15 @@ def run_check(
     base: str | None = None,
     provenance: bool = True,
     cache: bool = False,
+    verify_previous: bool = False,
 ) -> HealthRun:
     baseline_entries = read_baseline_entries(ctx.root, config.baseline_path) if use_baseline else None
     baseline = set(baseline_entries) if baseline_entries is not None else None
+    previous_entries = (
+        read_baseline_entries(ctx.root, config.baseline_path)
+        if verify_previous and not use_baseline
+        else baseline_entries
+    )
     tasks, missing = plan_tasks(ctx, config, only, changed, isolated_imports, probes)
     state = git_state(ctx.root) if provenance else {}
     env = environment() if provenance else {}
@@ -327,15 +339,31 @@ def run_check(
     with tempfile.TemporaryDirectory(prefix="pyrepnix-") as tmp:
 
         def execute(task: Task) -> list[HealthResult]:
-            if cache:
+            previous = bool(
+                previous_entries
+                and changed is None
+                and only is None
+                and probes is None
+                and isolated_imports is None
+                and len(ctx.scopes) > 1
+                and any(entry.get("provider") == _provider_id(task) for entry in previous_entries.values())
+            )
+            verify = any(verification.enabled(config, part, previous) for part in task.parts)
+            if cache and not verify:
                 return cached_execution(
                     task, ctx, config, lambda: _execute(task, ctx, config, Path(tmp), force_fresh=eligible(task))
                 )
-            return _execute(task, ctx, config, Path(tmp))
+            return _execute(task, ctx, config, Path(tmp), verify=verify)
 
         results = schedule(tasks, config.jobs, execute)
-    if baseline_entries and only is None and probes is None and isolated_imports is None and changed is None:
-        for provider, category, scope in missing_baseline_checks(baseline_entries, results):
+    if probes is None and isolated_imports is None:
+        missing = list(dict.fromkeys([*missing, *verification.missing_coverage(ctx, config, results, only, changed)]))
+    if previous_entries and only is None and probes is None and isolated_imports is None and changed is None:
+        if len(ctx.scopes) > 1:
+            missing = list(
+                dict.fromkeys([*missing, *verification.missing_previous_files(previous_entries, ctx, results)])
+            )
+        for provider, category, scope in missing_baseline_checks(previous_entries, results):
             message = (
                 "Previous baseline findings could not be rechecked. Enable the provider and supply complete evidence."
             )
@@ -417,5 +445,7 @@ def run_check(
             "isolatedImports": isolated_imports,
             "probes": probes,
             "cache": cache,
+            "strict": config.strict,
+            "verifyCoverage": config.verify_coverage,
         },
     )

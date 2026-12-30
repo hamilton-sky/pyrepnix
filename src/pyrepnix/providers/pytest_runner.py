@@ -49,6 +49,7 @@ def _evidence_env(inp: RunInput, junit: list[str]) -> dict[str, str]:
 def _verify_execution(inp: RunInput, outcome: Outcome) -> None:
     if outcome.error:
         return
+    outcome.observed_test_call = (inp.tmp / "executed").exists()
     if inp.require_property and not (inp.tmp / "property").exists():
         outcome.error = "No Hypothesis property test executed. Check pytest discovery, selection and skips."
     elif (inp.tmp / "started").exists() and not (inp.tmp / "executed").exists():
@@ -110,7 +111,8 @@ def _pytest_status(result: CommandResult, root: Path) -> Outcome:
 
 def _coverage_run(inp: RunInput, *, with_tests: bool = False) -> tuple[CommandResult, dict[str, str]]:
     env = {"COVERAGE_FILE": str(inp.tmp / ".coverage")}
-    args = [*inp.command, "run", "-m", "pytest", *PYTEST_ARGS]
+    branch = ["--branch"] if inp.config.coverage_branches is not None else []
+    args = [*inp.command, "run", *branch, "-m", "pytest", *PYTEST_ARGS]
     plugin_env = {}
     if with_tests:
         junit = _junit_args(inp)
@@ -144,6 +146,10 @@ def _coverage_report(inp: RunInput, run: CommandResult, env: dict[str, str]) -> 
         return Outcome(error=error, commands=[run])
     if run.exit_code not in (0, 1):
         return Outcome(error=f"coverage run exited with code {run.exit_code}.\n{run.output[-2000:]}", commands=[run])
+    if inp.config.coverage_branches is not None or inp.config.coverage_changed_lines is not None:
+        from pyrepnix.providers.coverage_policy import detailed_report
+
+        return detailed_report(inp, run, env)
     report = run_command([*inp.command, "report", "--format=total"], inp.ctx.root, inp.timeout, env)
     if report.exit_code not in (0, 2):
         return Outcome(error=f"coverage report failed.\n{report.output[-2000:]}", commands=[run, report])

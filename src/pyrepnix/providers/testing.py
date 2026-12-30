@@ -100,7 +100,9 @@ COVERAGE_PROVIDERS: tuple[Provider, ...] = (
             ("tox.ini", "coverage:report"),
         ),
         usage=r"coverage\s+run|--cov\b",
-        configured_check=lambda ctx, cfg: cfg.coverage_min is not None,
+        configured_check=lambda ctx, cfg: any(
+            value is not None for value in (cfg.coverage_min, cfg.coverage_changed_lines, cfg.coverage_branches)
+        ),
         applies=_has_tests,
     ),
 )

@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 
 MODES = ("required", "optional", "off")
 TOP_KEYS = (
+    "strict",
+    "workspace",
+    "package",
     "api-compatibility",
     "performance",
     "categories",
@@ -103,6 +106,18 @@ class Config:
     performance_benchmark_paths: list[str] = field(default_factory=list)
     performance_timeout_seconds: int | None = None
     performance_max_regression_percent: float = 10.0
+    strict: bool = False
+    workspace_enabled: bool = False
+    verify_coverage: bool = False
+    check_dependency_consistency: bool = True
+    check_python_versions: bool = True
+    package_build: bool = False
+    verify_install: bool = False
+    verify_imports: bool = False
+    max_wheel_size_mb: float | None = None
+    coverage_branches: float | None = None
+    coverage_changed_lines: float | None = None
+    coverage_base: str | None = None
 
     def suite_for(self, file: str) -> ImportSuite:
         # First match from the module directory up. No inheritance across suites.
@@ -264,6 +279,40 @@ def _relative_file(value: Any, where: str) -> str:
     return path.as_posix()
 
 
+def _workspace_and_package(config: Config, data: dict[str, Any]) -> None:
+    config.strict = _expect(data.get("strict", False), bool, "strict")
+    workspace = _expect(data.get("workspace", {}), dict, "workspace")
+    _check_keys(workspace, ("verify-coverage", "check-dependency-consistency", "check-python-versions"), "workspace")
+    config.workspace_enabled = (
+        "workspace" in data
+        or "monorepo" in config.category_modes
+        or any("monorepo" in modes for modes in config.scope_modes.values())
+    )
+    config.verify_coverage = _expect(workspace.get("verify-coverage", False), bool, "workspace.verify-coverage")
+    config.check_dependency_consistency = _expect(
+        workspace.get("check-dependency-consistency", True), bool, "workspace.check-dependency-consistency"
+    )
+    config.check_python_versions = _expect(
+        workspace.get("check-python-versions", True), bool, "workspace.check-python-versions"
+    )
+    package = _expect(data.get("package", {}), dict, "package")
+    _check_keys(package, ("build", "verify-install", "verify-imports", "max-wheel-size-mb"), "package")
+    config.package_build = _expect(package.get("build", False), bool, "package.build")
+    config.verify_imports = _expect(package.get("verify-imports", False), bool, "package.verify-imports")
+    config.verify_install = _expect(
+        package.get("verify-install", config.verify_imports), bool, "package.verify-install"
+    )
+    if config.verify_imports and not config.verify_install:
+        raise ConfigError("package.verify-imports requires verify-install.")
+    if "max-wheel-size-mb" in package:
+        size = package["max-wheel-size-mb"]
+        if type(size) not in (int, float) or not 0 < size <= 1e12:
+            raise ConfigError("package.max-wheel-size-mb must be a positive finite number.")
+        config.max_wheel_size_mb = float(size)
+    if (config.verify_install or config.max_wheel_size_mb is not None) and not config.package_build:
+        raise ConfigError("Package verification and budgets require explicit package.build = true.")
+
+
 def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     _expect(data, dict, "[tool.pyrepnix]")
     _check_keys(data, TOP_KEYS, "[tool.pyrepnix]")
@@ -275,6 +324,7 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
         _expect(table, dict, where)
         _check_keys(table, ("categories",), f"[tool.pyrepnix.{where}]")
         config.scope_modes[scope] = _parse_modes(table.get("categories", {}), f"{where}.categories")
+    _workspace_and_package(config, data)
     threshold = data.get("severity-threshold", "warning")
     if not isinstance(threshold, str) or threshold not in SEVERITY_ORDER:
         raise ConfigError("severity-threshold must be info, warning, or error.")
@@ -297,12 +347,17 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
     config.license_allow = list(_expect(licenses.get("allow", []), list, "policies.licenses.allow"))
     config.license_deny = list(_expect(licenses.get("deny", []), list, "policies.licenses.deny"))
     coverage = _expect(policies.get("coverage", {}), dict, "policies.coverage")
-    _check_keys(coverage, ("lines",), "policies.coverage")
-    if "lines" in coverage:
-        minimum = coverage["lines"]
-        if type(minimum) not in (int, float) or not 0 <= minimum <= 100:
-            raise ConfigError("policies.coverage.lines must be a number between 0 and 100.")
-        config.coverage_min = float(minimum)
+    _check_keys(coverage, ("lines", "branches", "changed-lines"), "policies.coverage")
+    for key, attribute in (
+        ("lines", "coverage_min"),
+        ("branches", "coverage_branches"),
+        ("changed-lines", "coverage_changed_lines"),
+    ):
+        if key in coverage:
+            minimum = coverage[key]
+            if type(minimum) not in (int, float) or not 0 <= minimum <= 100:
+                raise ConfigError(f"policies.coverage.{key} must be a number between 0 and 100.")
+            setattr(config, attribute, float(minimum))
     providers = _expect(data.get("providers", {}), dict, "providers")
     _check_keys(providers, ("disable",), "providers")
     config.disabled_providers = list(_expect(providers.get("disable", []), list, "providers.disable"))

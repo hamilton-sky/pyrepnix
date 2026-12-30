@@ -9,6 +9,7 @@ from pyrepnix.audit import AuditReport
 from pyrepnix.check import HealthRun
 from pyrepnix.core.categories import category_label
 from pyrepnix.core.models import Finding, HealthResult
+from pyrepnix.core.redaction import redact_data, redact_text
 from pyrepnix.reporting.terminal import Painter
 from pyrepnix.setup import SetupPlan
 
@@ -83,7 +84,7 @@ def render_audit(report: AuditReport, paint: Painter, details: bool = False) -> 
             paint("Required categories without an active provider: " + ", ".join(report.missing_required), "red"),
         ]
     lines += ["", paint("Run `pyrepnix check` to run the active checks.", "dim")]
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))
 
 
 def render_audit_markdown(report: AuditReport) -> str:
@@ -100,7 +101,7 @@ def render_audit_markdown(report: AuditReport) -> str:
             lines.append(
                 f"- **{category_label(rec.category)}** [{rec.priority}]: {rec.provider}{install}. {rec.reason}"
             )
-    return "\n".join(lines) + "\n"
+    return redact_text("\n".join(lines)) + "\n"
 
 
 # --- check -----------------------------------------------------------------------------------
@@ -127,7 +128,7 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
     lines = [paint("pyrepnix check", "bold") + paint(f"  {run.ctx.root}", "dim"), ""]
     if not run.results and not run.missing_required:
         lines.append(paint("No applicable health checks ran. Run `pyrepnix audit` to see what is missing.", "yellow"))
-        return "\n".join(lines)
+        return redact_text("\n".join(lines))
     by_category: dict[str, list[HealthResult]] = defaultdict(list)
     for result in run.results:
         by_category[result.category].append(result)
@@ -151,7 +152,7 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
             if result.test_counts:
                 lines.append(f"      {result.test_counts.summary()}")
             if result.message:
-                for msg_line in result.message.splitlines()[: 20 if details else 4]:
+                for msg_line in redact_text(result.message).splitlines()[: 20 if details else 4]:
                     lines.append(paint(f"      {msg_line}", "yellow" if result.status != "error" else "red"))
             if result.provider == "isolated-imports":
                 for group in result.import_failures(only_new):
@@ -163,7 +164,7 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
                 preview = next((f for f in findings if f.baseline_state != "existing"), findings[0])
                 if preview.baseline_state != "existing" or run.exit_code == 1:
                     loc = _location(preview)
-                    message = (preview.message.splitlines() or [""])[0]
+                    message = (redact_text(preview.message).splitlines() or [""])[0]
                     if len(message) > 120 and result.provider != "isolated-imports":
                         message = message[:119] + "…"
                     lines.append(f"      {loc + '  ' if loc else ''}{message}")
@@ -174,7 +175,7 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
                     if finding.scope:
                         loc += f" [{finding.scope}]"
                     state = paint(" (baseline)", "dim") if finding.baseline_state == "existing" else ""
-                    first, *rest = finding.message.splitlines() or [""]
+                    first, *rest = redact_text(finding.message).splitlines() or [""]
                     lines.append(f"      {paint(finding.severity, sev_color)} {loc + ' ' if loc else ''}{first}{state}")
                     for extra in rest[:12]:
                         lines.append(paint(f"          {extra}", "dim"))
@@ -203,7 +204,7 @@ def render_check(run: HealthRun, paint: Painter, details: bool = False, only_new
     lines.append(paint(f"Result: {run.status} — {summary}", "bold", color))
     if not details and (run.new_findings or (run.exit_code == 1 and not only_new)):
         lines.append(paint("Run `pyrepnix check --details` for more findings and suggested fixes.", "dim"))
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))
 
 
 def render_setup_plan(plan: SetupPlan, paint: Painter) -> str:
@@ -219,6 +220,9 @@ def render_setup_plan(plan: SetupPlan, paint: Painter) -> str:
         lines.append("Sections to add to pyproject.toml:")
         for section in plan.sections:
             lines.extend(f"  {line}" for line in section.text.splitlines())
+    if plan.workflow_text:
+        lines.append("Workflow to create at .github/workflows/pyrepnix.yml:")
+        lines.extend(f"  {line}" for line in plan.workflow_text.splitlines())
     if plan.manual:
         lines.append("Manual steps:")
         lines.extend(f"  - {item}" for item in plan.manual)
@@ -229,11 +233,11 @@ def render_setup_plan(plan: SetupPlan, paint: Painter) -> str:
             lines.append(paint(f"  - {names + ': ' if names else ''}{conflict['reason']}", "red"))
     if plan.nothing_to_add and not plan.manual:
         lines.append(paint("Nothing left to add.", "green"))
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))
 
 
 def render_json(data: object) -> str:
-    return json.dumps(data, indent=2, ensure_ascii=False)
+    return json.dumps(redact_data(data), indent=2, ensure_ascii=False)
 
 
 def _rule_id(f: Finding) -> str:
@@ -291,7 +295,7 @@ def render_sarif(run: HealthRun, only_new: bool = False) -> str:
             }
         ],
     }
-    return json.dumps(sarif, indent=2, ensure_ascii=False)
+    return json.dumps(redact_data(sarif), indent=2, ensure_ascii=False)
 
 
 def _with_scope(category: str, scope: str | None) -> str:
@@ -299,7 +303,7 @@ def _with_scope(category: str, scope: str | None) -> str:
 
 
 def _escape_data(value: str) -> str:
-    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return redact_text(value).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def _escape_prop(value: str) -> str:
@@ -325,7 +329,7 @@ def render_github(run: HealthRun, only_new: bool = False) -> str:
 
 
 def _cell(value: str) -> str:
-    return value.replace("|", "\\|").replace("\n", " ")
+    return redact_text(value).replace("|", "\\|").replace("\n", " ")
 
 
 def render_markdown(run: HealthRun, only_new: bool = False) -> str:
@@ -358,4 +362,4 @@ def render_markdown(run: HealthRun, only_new: bool = False) -> str:
             tag = f" ({f.scope})" if f.scope else ""
             location = f" `{loc}`" if loc else ""
             lines.append(f"- **{f.severity}**{location}{tag} {_cell(f.message)}")
-    return "\n".join(lines) + "\n"
+    return redact_text("\n".join(lines)) + "\n"

@@ -6,6 +6,8 @@ import hashlib
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from pyrepnix.core.evidence import CoverageEvidence
+
 Severity = Literal["info", "warning", "error"]
 Status = Literal["pass", "warn", "fail", "error", "skipped"]
 Priority = Literal["baseline", "optional", "advanced"]
@@ -123,6 +125,7 @@ class HealthResult:
     cached_duration_ms: int | None = None
     blocked_kind: str | None = None
     dependency_chains: tuple[tuple[str, ...], ...] = ()
+    coverage_evidence: list[CoverageEvidence] = field(default_factory=list)
 
     @property
     def incomplete(self) -> bool:
@@ -171,6 +174,7 @@ class HealthResult:
             "paths": self.paths,
             "toolVersion": self.tool_version,
             "findings": [f.to_dict() for f in self.visible_findings(only_new)],
+            "coverageEvidence": [evidence.to_dict() for evidence in self.coverage_evidence],
         }
         if self.category in TEST_CATEGORIES:
             counts = self.test_counts

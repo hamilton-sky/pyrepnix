@@ -35,6 +35,10 @@ CATEGORIES: dict[str, tuple[str, str]] = {
         "Performance regression",
         "Checks measured benchmark results against a reference and an allowed slowdown.",
     ),
+    "monorepo": (
+        "Monorepo health",
+        "Checks workspace membership, dependencies, and health coverage across member scopes.",
+    ),
 }
 
 CATEGORY_IDS: tuple[str, ...] = tuple(CATEGORIES)
