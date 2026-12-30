@@ -55,6 +55,15 @@ def _read(path: Path) -> tuple[bytes | None, dict[str, dict[str, Any]] | None]:
             fingerprint = entry.get("fingerprint") if isinstance(entry, dict) else None
             if not isinstance(fingerprint, str) or not fingerprint:
                 raise ValueError("each entry needs a non-empty string fingerprint")
+            if fingerprint in entries:
+                raise ValueError("duplicate baseline fingerprint")
+            for field in ("provider", "category", "type", "scope", "file"):
+                if field in entry and not isinstance(entry[field], str):
+                    raise ValueError(f"expected a string for {field}")
+            if "plugin" in entry and type(entry["plugin"]) is not bool:
+                raise ValueError("expected a boolean plugin marker")
+            if "line" in entry and type(entry["line"]) is not int:
+                raise ValueError("expected an integer line number")
             entries[fingerprint] = entry
         return raw, entries
     except (ValueError, RecursionError) as error:

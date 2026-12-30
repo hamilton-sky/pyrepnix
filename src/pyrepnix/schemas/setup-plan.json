@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hamilton-sky/pyrepnix/schemas/v1/setup-plan.json",
+  "title": "pyrepnix setup-plan (v1)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "root",
+    "envManager",
+    "select",
+    "providers",
+    "packages",
+    "install",
+    "sections",
+    "manual",
+    "conflicts",
+    "files",
+    "nothingToAdd"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "kind": {
+      "const": "pyrepnix-setup-plan"
+    },
+    "root": {
+      "type": "string"
+    },
+    "envManager": {
+      "type": "string"
+    },
+    "select": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "install": {
+      "type": "object",
+      "required": [
+        "argv",
+        "manual"
+      ],
+      "properties": {
+        "argv": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "provider",
+          "table",
+          "text"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "manual": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "providers",
+          "reason"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "nothingToAdd": {
+      "type": "boolean"
+    },
+    "ci": {
+      "const": "github"
+    },
+    "workflow": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

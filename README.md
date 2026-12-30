@@ -4,9 +4,13 @@
 
 pyrepnix is a local-first CLI that inventories the checks already protecting a Python repository, shows the useful gaps without duplicating your tooling, and runs every active check as one report with one exit code.
 
-It is a Python port of [**RepNix**](https://github.com/zakaihamilton/repnix) by the RepNix contributors. RepNix does this for JavaScript and TypeScript repositories. pyrepnix brings the same workflow, health categories, report formats, and baseline model to Python projects. It uses the standard library on Python 3.11+ and adds `tomli` on Python 3.10. See [Credits](#credits).
+It is a Python port of [**RepNix**](https://github.com/zakaihamilton/repnix) by the RepNix contributors. RepNix does this for JavaScript and TypeScript repositories. pyrepnix brings the same workflow, health categories, report formats, and baseline model to Python projects. It depends on `packaging` and adds `tomli` on Python 3.10. See [Credits](#credits).
 
 pyrepnix orchestrates the tools you choose. It does not replace ruff, mypy, pytest, coverage.py, Bandit, pip-audit, or anything else you already run.
+
+## Integrating with PyRepnix 1.x
+
+Use the [typed Python API](docs/api.md) to inspect a repository, preview a run or execute checks. Add an installed provider with the [plugin SDK](docs/plugins.md). Run `pyrepnix schema` to list the [bundled JSON schemas](docs/schemas.md) or `pyrepnix schema check` to export one. See the [upgrade guide](docs/migration.md) for baseline compatibility and the 1.x support policy.
 
 ## Optional integrations
 
@@ -411,7 +415,7 @@ Only the explicit `ci-timing --run` option asks GitHub for timing data. Both `se
 ## Development
 
 ```bash
-uv sync                    # or: pip install -e . pytest ruff mypy coverage
+uv sync                    # or: pip install -e . jsonschema pytest ruff mypy coverage
 uv run pytest
 uv run pytest plans/setup-and-fix/acceptance -q
 uv run pytest plans/scopes-and-changed/acceptance -q

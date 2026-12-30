@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0 (2026-12-30)
+
+- Use the supported Python API for audits, execution plans and checks. Results include the CLI exit code and redacted JSON report.
+- Build providers against plugin API 1. Existing unversioned providers still load when explicitly selected.
+- Export ten bundled Draft 2020-12 JSON Schemas with `pyrepnix schema NAME`. Read the [1.x compatibility and migration guide](https://github.com/hamilton-sky/pyrepnix/blob/v1.0.0/docs/migration.md) before upgrading.
+- Reject malformed project metadata during checks, ambiguous baseline entries and unsupported history report versions. Exercise the public API and a separately installed plugin from the release wheel before publishing.
+
 ## 0.10.0 (2026-12-30)
 
 - Run project-owned Playwright suites for interactions, visual regression and runtime accessibility. Skipped suites or missing browser evidence cannot pass.

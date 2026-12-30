@@ -1,0 +1,393 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hamilton-sky/pyrepnix/schemas/v1/scope-report.json",
+  "title": "pyrepnix scope-report (v1)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "evidenceKind",
+    "executed",
+    "verified",
+    "scopes",
+    "recommendations",
+    "missingRequired"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "evidenceKind": {
+      "const": "configuration-inventory"
+    },
+    "executed": {
+      "const": false
+    },
+    "verified": {
+      "const": false
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "roles",
+          "frameworks",
+          "pythonFiles",
+          "testFiles",
+          "categories"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "frameworks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pythonFiles": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "testFiles": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "category",
+                "label",
+                "mode",
+                "coverage",
+                "capabilities",
+                "activeProviders",
+                "customChecks",
+                "providers"
+              ],
+              "properties": {
+                "category": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "required",
+                    "off",
+                    "optional"
+                  ]
+                },
+                "coverage": {
+                  "enum": [
+                    "covered",
+                    "partial",
+                    "missing",
+                    "not-applicable",
+                    "off"
+                  ]
+                },
+                "capabilities": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "description",
+                      "coverage",
+                      "providers",
+                      "activeProviders"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "coverage": {
+                        "enum": [
+                          "off",
+                          "disabled",
+                          "covered",
+                          "inventoried",
+                          "not-applicable",
+                          "missing"
+                        ]
+                      },
+                      "providers": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "activeProviders": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "activeProviders": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "customChecks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "providers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "state",
+                      "evidence"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "enum": [
+                          "active",
+                          "installed, not configured",
+                          "configured, not installed",
+                          "not installed",
+                          "disabled"
+                        ]
+                      },
+                      "evidence": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "recommendations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "provider",
+          "scope",
+          "category",
+          "categories",
+          "capabilities",
+          "priority",
+          "rank",
+          "reason",
+          "install",
+          "state",
+          "roles"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "priority": {
+            "enum": [
+              "baseline",
+              "optional",
+              "advanced"
+            ]
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string"
+          },
+          "install": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "enum": [
+              "active",
+              "installed, not configured",
+              "configured, not installed",
+              "not installed"
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "missingRequired": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "category": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "organizationPolicy": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "path",
+        "sha256",
+        "drift",
+        "violations",
+        "effective"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "drift": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "effective": {
+          "type": "object",
+          "required": [
+            "required-categories",
+            "severity-threshold"
+          ],
+          "properties": {
+            "required-categories": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "severity-threshold": {
+              "enum": [
+                "info",
+                "warning",
+                "error"
+              ]
+            },
+            "min-lines": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "min-branches": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "min-changed-lines": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "max-complexity": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "max-wheel-size-mb": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

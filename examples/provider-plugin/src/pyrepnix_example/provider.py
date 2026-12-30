@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from pyrepnix.core.models import Finding
-from pyrepnix.providers.base import Outcome, Provider, RunInput
+from pyrepnix.sdk import PLUGIN_API_VERSION, Finding, Outcome, Provider, RunInput
 
 
 def check_readme(inp: RunInput) -> Outcome:
@@ -33,4 +32,5 @@ README_PROVIDER = Provider(
     docs="",
     run=check_readme,
     zero_config=True,
+    api_version=PLUGIN_API_VERSION,
 )

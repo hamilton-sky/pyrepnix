@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "pyrepnix-example-provider"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = ["pyrepnix>=0.6.0"]
+dependencies = ["pyrepnix>=1.0.0,<2"]
 
 [project.entry-points."pyrepnix.providers"]
 example-readme = "pyrepnix_example.provider:README_PROVIDER"

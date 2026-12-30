@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-30T09:30:41+00:00",
+  "entries": [
+    {
+      "fingerprint": "defeea887de25710c7df49ac",
+      "provider": "ruff",
+      "category": "lint",
+      "type": "lint-violation",
+      "file": "app.py",
+      "line": 1
+    }
+  ]
+}

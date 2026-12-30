@@ -123,6 +123,43 @@ def _walk(root: Path) -> list[str]:
     return found
 
 
+def _metadata_shape(data: dict[str, Any]) -> None:
+    """Validate the table and collection shapes used when detecting dependencies."""
+
+    def table(parent: dict[str, Any], key: str, where: str) -> dict[str, Any]:
+        value = parent.get(key, {})
+        if not isinstance(value, dict):
+            raise ValueError(f"{where} must be a table")
+        return value
+
+    def specs(value: Any, where: str, *, includes: bool = False) -> None:
+        if not isinstance(value, list) or not all(
+            isinstance(item, str)
+            or (includes and isinstance(item, dict) and isinstance(item.get("include-group"), str))
+            for item in value
+        ):
+            raise ValueError(f"{where} must be a dependency list")
+
+    project = table(data, "project", "project")
+    specs(project.get("dependencies", []), "project.dependencies")
+    for group, value in table(project, "optional-dependencies", "project.optional-dependencies").items():
+        specs(value, f"project.optional-dependencies.{group}")
+    for group, value in table(data, "dependency-groups", "dependency-groups").items():
+        specs(value, f"dependency-groups.{group}", includes=True)
+    tool = table(data, "tool", "tool")
+    poetry = table(tool, "poetry", "tool.poetry")
+    for key in ("dependencies", "dev-dependencies"):
+        table(poetry, key, f"tool.poetry.{key}")
+    for group in table(poetry, "group", "tool.poetry.group"):
+        group_data = table(poetry["group"], group, f"tool.poetry.group.{group}")
+        table(group_data, "dependencies", f"tool.poetry.group.{group}.dependencies")
+    uv = table(tool, "uv", "tool.uv")
+    specs(uv.get("dev-dependencies", []), "tool.uv.dev-dependencies")
+    pdm = table(tool, "pdm", "tool.pdm")
+    for group, value in table(pdm, "dev-dependencies", "tool.pdm.dev-dependencies").items():
+        specs(value, f"tool.pdm.dev-dependencies.{group}")
+
+
 def collect_dependencies(root: Path, pyproject: dict[str, Any], files: list[str]) -> dict[str, list[str]]:
     deps: dict[str, list[str]] = {}
 
@@ -236,8 +273,12 @@ def _context(root: Path, files: list[str], *, single_scope: bool = False) -> Rep
     if "pyproject.toml" in file_set:
         try:
             pyproject = load_toml(root / "pyproject.toml")
+            _metadata_shape(pyproject)
         except (TOMLDecodeError, UnicodeDecodeError, OSError) as error:
             diagnostics.append(f"pyproject.toml could not be parsed: {error}")
+        except ValueError as error:
+            diagnostics.append(f"pyproject.toml invalid metadata: {error}")
+            pyproject = {}
     tool = pyproject.get("tool", {}) if isinstance(pyproject.get("tool"), dict) else {}
     deps = collect_dependencies(root, pyproject, files)
     manager, evidence = _env_manager(root, file_set, tool)

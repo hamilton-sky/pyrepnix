@@ -17,6 +17,9 @@ def _history(path: Path) -> dict[Key, dict[str, Any]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         raise ValueError("expected a previous check JSON report")
+    version = data.get("schemaVersion", 1)  # Legacy timing inputs may omit the version.
+    if type(version) is not int or version != 1:
+        raise ValueError("expected check report schemaVersion 1")
     estimates = {}
     for row in data["results"]:
         if not isinstance(row, dict) or row.get("status") not in ("pass", "fail", "warn"):

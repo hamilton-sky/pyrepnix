@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hamilton-sky/pyrepnix/schemas/v1/history.json",
+  "title": "pyrepnix history (v1)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "runs",
+    "delta",
+    "healthy",
+    "incomplete"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "policy",
+          "recordedAt",
+          "revision",
+          "dirty",
+          "status",
+          "findings",
+          "new",
+          "errors",
+          "missingRequired",
+          "durationMs",
+          "testEvidence",
+          "testCounts",
+          "results"
+        ],
+        "properties": {
+          "policy": {
+            "type": "string"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dirty": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "healthy",
+              "findings",
+              "error"
+            ]
+          },
+          "findings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "new": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missingRequired": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "testEvidence": {
+            "enum": [
+              "unknown",
+              "verified",
+              "incomplete"
+            ]
+          },
+          "testCounts": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "collected",
+                  "passed",
+                  "failed",
+                  "errored",
+                  "skipped",
+                  "executed"
+                ],
+                "properties": {
+                  "collected": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "passed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "errored": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "skipped": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "executed": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "provider",
+                "scope",
+                "category",
+                "status",
+                "durationMs",
+                "findings",
+                "new",
+                "cached"
+              ],
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "pass",
+                    "warn",
+                    "fail",
+                    "error",
+                    "skipped"
+                  ]
+                },
+                "durationMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "findings": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "new": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cached": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "delta": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "findings",
+            "new",
+            "durationMs"
+          ],
+          "properties": {
+            "findings": {
+              "type": "integer"
+            },
+            "new": {
+              "type": "integer"
+            },
+            "durationMs": {
+              "type": "integer"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "healthy": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "incomplete": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hamilton-sky/pyrepnix/schemas/v1/ci-timing.json",
+  "title": "pyrepnix ci-timing (v1)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "runId",
+    "workflow",
+    "revision",
+    "wallMs",
+    "peakParallelJobs",
+    "longestQueue",
+    "slowestSteps",
+    "runnerMs",
+    "finishingJobs",
+    "criticalPath",
+    "criticalPathSource",
+    "jobs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "kind": {
+      "const": "pyrepnix-ci-timing"
+    },
+    "runId": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "workflow": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revision": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "wallMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "peakParallelJobs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "longestQueue": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "durationMs"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "durationMs": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "slowestSteps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "job",
+          "name",
+          "durationMs"
+        ],
+        "properties": {
+          "job": {
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "runnerMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "finishingJobs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "criticalPath": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "criticalPathSource": {
+      "enum": [
+        "dependencies",
+        "estimated from timestamps"
+      ]
+    },
+    "jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "conclusion",
+          "queueMs",
+          "runnerMs",
+          "setupMs",
+          "executionMs",
+          "cleanupMs"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "conclusion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queueMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runnerMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "setupMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "executionMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cleanupMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": [
+        "previousRunId",
+        "wallDeltaMs",
+        "runnerDeltaMs",
+        "jobDeltas",
+        "added",
+        "removed"
+      ],
+      "properties": {
+        "previousRunId": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wallDeltaMs": {
+          "type": "integer"
+        },
+        "runnerDeltaMs": {
+          "type": "integer"
+        },
+        "jobDeltas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "queueMs",
+              "setupMs",
+              "executionMs",
+              "runnerMs"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "queueMs": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "setupMs": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "executionMs": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "runnerMs": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "required": [
+        "maxWallMs",
+        "exceeded"
+      ],
+      "properties": {
+        "maxWallMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exceeded": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

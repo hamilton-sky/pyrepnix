@@ -1,0 +1,316 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hamilton-sky/pyrepnix/schemas/v1/audit.json",
+  "title": "pyrepnix audit (v1)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "repository",
+    "scopes",
+    "categories"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "repository": {
+      "type": "object",
+      "required": [
+        "root",
+        "envManager",
+        "roles",
+        "frameworks",
+        "envManagerEvidence",
+        "pythonFiles",
+        "testFiles",
+        "ci",
+        "diagnostics"
+      ],
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "envManager": {
+          "type": "string"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "envManagerEvidence": {
+          "type": "string"
+        },
+        "pythonFiles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "testFiles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ci": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "hasTests"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hasTests": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "category",
+          "label",
+          "description",
+          "coverage",
+          "mode",
+          "providers"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "coverage": {
+            "enum": [
+              "covered",
+              "partial",
+              "missing",
+              "not-applicable",
+              "off"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "required",
+              "off",
+              "optional"
+            ]
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "state",
+                "evidence"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "active",
+                    "installed, not configured",
+                    "configured, not installed",
+                    "not installed"
+                  ]
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "recommendation": {
+            "type": "object",
+            "required": [
+              "provider",
+              "priority",
+              "reason",
+              "install"
+            ],
+            "properties": {
+              "provider": {
+                "type": "string"
+              },
+              "priority": {
+                "enum": [
+                  "baseline",
+                  "optional",
+                  "advanced"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "install": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "organizationPolicy": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "path",
+        "sha256",
+        "drift",
+        "violations",
+        "effective"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "drift": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "effective": {
+          "type": "object",
+          "required": [
+            "required-categories",
+            "severity-threshold"
+          ],
+          "properties": {
+            "required-categories": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "severity-threshold": {
+              "enum": [
+                "info",
+                "warning",
+                "error"
+              ]
+            },
+            "min-lines": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "min-branches": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "min-changed-lines": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "max-complexity": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "max-wheel-size-mb": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

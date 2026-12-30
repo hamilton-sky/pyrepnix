@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hamilton-sky/pyrepnix/schemas/v1/organization-policy.json",
+  "title": "pyrepnix organization-policy (v1)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "evidenceKind",
+    "executed",
+    "verified",
+    "policy",
+    "repositories",
+    "compliant"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "evidenceKind": {
+      "const": "configuration-inventory"
+    },
+    "executed": {
+      "const": false
+    },
+    "verified": {
+      "const": false
+    },
+    "policy": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      }
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "root",
+          "drift",
+          "violations",
+          "missingRequired",
+          "effective",
+          "compliant"
+        ],
+        "properties": {
+          "root": {
+            "type": "string"
+          },
+          "drift": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missingRequired": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effective": {
+            "type": "object",
+            "required": [
+              "required-categories",
+              "severity-threshold"
+            ],
+            "properties": {
+              "required-categories": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "severity-threshold": {
+                "enum": [
+                  "info",
+                  "warning",
+                  "error"
+                ]
+              },
+              "min-lines": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "min-branches": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "min-changed-lines": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "max-complexity": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "max-wheel-size-mb": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "compliant": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "compliant": {
+      "type": "boolean"
+    }
+  }
+}

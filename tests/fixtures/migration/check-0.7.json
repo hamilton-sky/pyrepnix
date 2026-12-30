@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "tool": {
+    "name": "pyrepnix",
+    "version": "0.7.0"
+  },
+  "generatedAt": "2026-12-30T09:32:40+00:00",
+  "repository": {
+    "root": "/example",
+    "envManager": "pip",
+    "roles": [
+      "application"
+    ],
+    "frameworks": [],
+    "revision": null,
+    "dirty": null,
+    "dirtyFingerprint": null
+  },
+  "inputs": {
+    "categories": null,
+    "base": null,
+    "changed": null,
+    "expandedBy": [],
+    "configuration": [
+      "pyproject.toml"
+    ],
+    "baseline": "reviewed.json",
+    "jobs": 2,
+    "testReport": null,
+    "minExecuted": null,
+    "isolatedImports": null,
+    "probes": null,
+    "cache": false
+  },
+  "environment": {
+    "python": "3.12.13",
+    "os": "Darwin",
+    "machine": "arm64"
+  },
+  "summary": {
+    "durationMs": 14,
+    "status": "healthy",
+    "testEvidence": "unknown",
+    "testCounts": null,
+    "findings": 1,
+    "newFindings": 0,
+    "existingFindings": 1,
+    "resolvedFindings": 0,
+    "errors": 0,
+    "cacheHits": 0,
+    "missingRequired": [],
+    "exitCode": 0
+  },
+  "results": [
+    {
+      "provider": "ruff",
+      "name": "Ruff",
+      "category": "lint",
+      "status": "fail",
+      "durationMs": 11,
+      "configured": true,
+      "available": true,
+      "executed": true,
+      "incomplete": false,
+      "reason": "full check",
+      "paths": null,
+      "toolVersion": "0.17.8",
+      "findings": [
+        {
+          "provider": "ruff",
+          "category": "lint",
+          "type": "lint-violation",
+          "severity": "warning",
+          "message": "F401: `sys` imported but unused",
+          "rule_id": "ruff/F401",
+          "file": "app.py",
+          "line": 1,
+          "column": 8,
+          "remediation": "Run `ruff check --fix` for fixable rules, or fix the code by hand.",
+          "documentation_url": "https://docs.astral.sh/ruff/rules/unused-import",
+          "baseline_state": "existing",
+          "fingerprint": "defeea887de25710c7df49ac",
+          "id": "3009d3bcdbb17bb8"
+        }
+      ],
+      "command": [
+        "ruff",
+        "check",
+        "--output-format",
+        "json",
+        "--no-fix",
+        "--exit-zero",
+        "."
+      ]
+    }
+  ]
+}

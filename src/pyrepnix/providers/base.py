@@ -103,6 +103,9 @@ class Provider:
     depends_on: tuple[str, ...] = ()
     """Provider or custom-check IDs whose successful execution must precede this provider."""
 
+    api_version: int | None = None
+    """Declared plugin SDK version; None permits legacy providers without a declaration."""
+
     @property
     def categories(self) -> tuple[str, ...]:
         return (self.category, *self.extra_categories)

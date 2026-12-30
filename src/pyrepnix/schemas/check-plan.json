@@ -1,0 +1,290 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hamilton-sky/pyrepnix/schemas/v1/check-plan.json",
+  "title": "pyrepnix check-plan (v1)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "expandedBy",
+    "missingRequired",
+    "tasks"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "kind": {
+      "const": "pyrepnix-check-plan"
+    },
+    "expandedBy": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "missingRequired": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "provider",
+          "category",
+          "scope",
+          "paths",
+          "reason",
+          "configured",
+          "available",
+          "unavailable",
+          "skipped",
+          "exclusive",
+          "dependsOn",
+          "dependencyTasks",
+          "transitiveDependencyTasks",
+          "dependencyCycle",
+          "blockedReason",
+          "blockedKind",
+          "blockedBy",
+          "dependencyChains",
+          "estimatedDurationMs"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "exclusive": {
+            "type": "boolean"
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dependencyTasks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "transitiveDependencyTasks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dependencyCycle": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blockedReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blockedKind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blockedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dependencyChains": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "estimatedDurationMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "organizationPolicy": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "path",
+        "sha256",
+        "drift",
+        "violations",
+        "effective"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "drift": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "effective": {
+          "type": "object",
+          "required": [
+            "required-categories",
+            "severity-threshold"
+          ],
+          "properties": {
+            "required-categories": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "severity-threshold": {
+              "enum": [
+                "info",
+                "warning",
+                "error"
+              ]
+            },
+            "min-lines": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "min-branches": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "min-changed-lines": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "max-complexity": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "max-wheel-size-mb": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

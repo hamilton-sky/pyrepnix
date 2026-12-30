@@ -190,6 +190,8 @@ Run pyrepnix categories to find provider IDs. Setup asks before changing files."
     setup.add_argument("--ci", choices=("github",), help="include a GitHub Actions workflow")
     setup.add_argument("--yes", action="store_true", help="apply the plan without asking")
 
+    schema = sub.add_parser("schema", help="list report schemas or print one as JSON")
+    schema.add_argument("name", nargs="?", help="schema name, e.g. check or audit")
     categories = sub.add_parser("categories", parents=[common], help="list category names and provider IDs")
     for command in (audit, check, explain):
         command.add_argument("--policy", type=Path, help="apply a shared local TOML policy")
@@ -232,6 +234,18 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(argv)
+    if args.command == "schema":
+        from pyrepnix.schemas import get_schema, list_schemas
+
+        if args.name is None:
+            print("\n".join(list_schemas()))
+        else:
+            try:
+                definition = get_schema(args.name)
+            except ValueError:
+                parser.error("unknown schema. Run pyrepnix schema to list names.")
+            print(json.dumps(definition, indent=2))
+        return 0
     if (
         args.command == "setup"
         and args.interactive

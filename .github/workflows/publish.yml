@@ -87,6 +87,8 @@ jobs:
           cd "$(mktemp -d)"
           test "$(/tmp/smoke/bin/pyrepnix --version)" = "pyrepnix ${TAG#v}" || { echo "installed version does not match ${TAG}"; exit 1; }
           /tmp/smoke/bin/pyrepnix categories > /dev/null
+          /tmp/smoke/bin/pip install --no-deps "$GITHUB_WORKSPACE/examples/provider-plugin"
+          /tmp/smoke/bin/python -I "$GITHUB_WORKSPACE/scripts/check_public_api.py"
 
       - uses: actions/upload-artifact@v4
         if: steps.decide.outputs.release != 'none'

@@ -14,6 +14,7 @@ from pyrepnix.providers.base import Outcome, Provider
 from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID
 from pyrepnix.providers.imports import ISOLATED_IMPORTS
 from pyrepnix.runners.command import CommandResult
+from pyrepnix.sdk import PLUGIN_API_VERSION
 
 PLUGIN_GROUP = "pyrepnix.providers"
 _ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -33,6 +34,14 @@ def _validate(provider: object, origin: str, used_ids: set[str]) -> Provider:
 
     if not isinstance(provider, Provider):
         raise invalid("entry point", "expected a Provider or a factory returning one")
+    if provider.api_version is not None:
+        if type(provider.api_version) is not int:
+            raise invalid("api_version", "expected an integer")
+        if provider.api_version != PLUGIN_API_VERSION:
+            raise invalid(
+                "api_version",
+                f"unsupported plugin API version {provider.api_version}; this host supports {PLUGIN_API_VERSION}",
+            )
     if not isinstance(provider.id, str) or not _ID_PATTERN.fullmatch(provider.id):
         raise invalid("id", "expected an alphanumeric id (also allows -, _ and .)")
     if provider.id in used_ids:

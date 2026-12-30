@@ -15,6 +15,11 @@ from pyrepnix.plugins import PLUGIN_GROUP, load_plugins, providers_for
 from pyrepnix.providers.base import Outcome, Provider, RunInput
 from pyrepnix.providers.catalog import PROVIDERS
 from pyrepnix.repository.toml import load_toml
+from pyrepnix.sdk import PLUGIN_API_VERSION, CommandResult
+from pyrepnix.sdk import Finding as SDKFinding
+from pyrepnix.sdk import Outcome as SDKOutcome
+from pyrepnix.sdk import Provider as SDKProvider
+from pyrepnix.sdk import RunInput as SDKRunInput
 
 
 def _run(inp: RunInput) -> Outcome:
@@ -256,10 +261,35 @@ def test_plugin_package_names_are_normalized(repo, capsys, monkeypatch):
 
 
 def test_plugin_cannot_report_a_spawn_failure_as_success(repo, capsys, monkeypatch):
-    from pyrepnix.runners.command import CommandResult
-
     command = CommandResult(["oops"], "", "", None, 0, spawn_error="missing")
     _entries(monkeypatch, _entry("demo", replace(DEMO, run=lambda inp: Outcome(commands=[command]))))
     code, out, _ = _cli(repo, capsys, "check", "documentation", "--plugin", "demo", "--format", "json")
     assert code == 2
     assert "did not complete" in json.loads(out)["results"][0]["message"]
+
+
+def test_sdk_exports_share_runtime_types() -> None:
+    assert SDKProvider is Provider
+    assert SDKRunInput is RunInput
+    assert SDKOutcome is Outcome
+    assert SDKFinding is Finding
+    assert PLUGIN_API_VERSION == 1
+
+
+@pytest.mark.parametrize("factory", [False, True])
+def test_explicit_api_version_is_supported(monkeypatch, factory) -> None:
+    provider = replace(DEMO, api_version=PLUGIN_API_VERSION)
+    target = (lambda: provider) if factory else provider
+    _entries(monkeypatch, _entry("demo", target))
+    assert load_plugins(["demo"], Config()) == (provider,)
+
+
+@pytest.mark.parametrize("version", [0, 2, -1, True, "1", 1.0])
+def test_incompatible_api_version_is_rejected(repo, capsys, monkeypatch, version) -> None:
+    provider = replace(DEMO, api_version=version)
+    _entries(monkeypatch, _entry("demo", lambda: provider))
+    code, _, err = _cli(repo, capsys, "check", "documentation", "--plugin", "demo")
+    assert code == 2
+    assert "demo" in err and "api_version" in err
+    with pytest.raises(ConfigError, match="api_version"):
+        providers_for(Config(plugins=(provider,)))
