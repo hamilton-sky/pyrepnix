@@ -13,7 +13,7 @@ Status = Literal["pass", "warn", "fail", "error", "skipped"]
 Priority = Literal["baseline", "optional", "advanced"]
 Coverage = Literal["covered", "partial", "missing", "not-applicable", "off"]
 
-TEST_CATEGORIES = frozenset({"tests", "property-testing"})
+TEST_CATEGORIES = frozenset({"tests", "property-testing", "interactions", "visual-regression", "runtime-accessibility"})
 
 SEVERITY_ORDER: dict[str, int] = {"info": 0, "warning": 1, "error": 2}
 

@@ -22,7 +22,9 @@ if TYPE_CHECKING:
     from pyrepnix.providers.base import Provider
 
 MODES = ("required", "optional", "off")
+BROWSER_CATEGORIES = ("interactions", "visual-regression", "runtime-accessibility")
 TOP_KEYS = (
+    "browser",
     "framework",
     "quality",
     "infrastructure",
@@ -76,6 +78,13 @@ class Probe:
     env: dict[str, str]
 
 
+@dataclass(frozen=True)
+class PerformanceBudget:
+    max_mean_seconds: float | None = None
+    max_p95_seconds: float | None = None
+    max_regression_percent: float | None = None
+
+
 @dataclass
 class Config:
     source: str | None = None
@@ -109,6 +118,10 @@ class Config:
     performance_benchmark_paths: list[str] = field(default_factory=list)
     performance_timeout_seconds: int | None = None
     performance_max_regression_percent: float = 10.0
+    performance_budgets: dict[str, PerformanceBudget] = field(default_factory=dict)
+    browser_suites: dict[str, list[str]] = field(default_factory=dict)
+    browser_engine: str = "chromium"
+    organization_policy: dict[str, Any] = field(default_factory=dict)
     infrastructure_tools: list[str] = field(default_factory=list)
     framework_tools: list[str] = field(default_factory=list)
     quality_tools: list[str] = field(default_factory=list)
@@ -249,7 +262,7 @@ def _regressions(config: Config, data: dict[str, Any]) -> None:
         perf = _expect(data["performance"], dict, "performance")
         _check_keys(
             perf,
-            ("baseline", "report", "max-regression-percent", "run", "benchmark-paths", "timeout-seconds"),
+            ("baseline", "report", "max-regression-percent", "run", "benchmark-paths", "timeout-seconds", "budgets"),
             "performance",
         )
         config.performance_baseline = _relative_file(perf.get("baseline"), "performance.baseline")
@@ -276,6 +289,29 @@ def _regressions(config: Config, data: dict[str, Any]) -> None:
         if type(limit) not in (float, int) or limit < 0 or limit > 1e308 or not math.isfinite(limit):
             raise ConfigError("performance.max-regression-percent needs a finite nonnegative percentage.")
         config.performance_max_regression_percent = float(limit)
+        budgets = _expect(perf.get("budgets", {}), dict, "performance.budgets")
+        for name, raw in budgets.items():
+            where = f"performance.budgets.{name}"
+            if not isinstance(name, str) or not name.strip():
+                raise ConfigError("performance.budgets needs nonempty benchmark names.")
+            budget = _expect(raw, dict, where)
+            _check_keys(budget, ("max-mean-seconds", "max-p95-seconds", "max-regression-percent"), where)
+            if not budget:
+                raise ConfigError(f"{where} needs at least one limit.")
+            limits: dict[str, float] = {}
+            for key, value in budget.items():
+                if (
+                    type(value) not in (float, int)
+                    or value < 0
+                    or value > 1e308
+                    or not math.isfinite(value)
+                    or (key != "max-regression-percent" and value == 0)
+                ):
+                    raise ConfigError(
+                        f"{where}.{key} needs a finite limit, positive for timings and nonnegative for percentages."
+                    )
+                limits[key.replace("-", "_")] = float(value)
+            config.performance_budgets[name] = PerformanceBudget(**limits)
 
 
 def _relative_file(value: Any, where: str) -> str:
@@ -354,6 +390,19 @@ def parse_config(data: dict[str, Any], source: str | None = None) -> Config:
         config.scope_modes[scope] = _parse_modes(table.get("categories", {}), f"{where}.categories")
     _workspace_and_package(config, data)
     _optional_tools(config, data)
+    browser = _expect(data.get("browser", {}), dict, "browser")
+    _check_keys(browser, ("engine", *BROWSER_CATEGORIES), "browser")
+    engine = browser.get("engine", "chromium")
+    if engine not in ("chromium", "firefox", "webkit"):
+        raise ConfigError("browser.engine must be chromium, firefox or webkit.")
+    config.browser_engine = engine
+    for category in BROWSER_CATEGORIES:
+        if category in browser:
+            paths = _expect(browser[category], list, f"browser.{category}")
+            targets = [_relative_file(path, f"browser.{category}") for path in paths]
+            if not targets or len(set(targets)) != len(targets) or any(path.startswith("-") for path in targets):
+                raise ConfigError(f"browser.{category} needs unique repository-relative test paths.")
+            config.browser_suites[category] = targets
     threshold = data.get("severity-threshold", "warning")
     if not isinstance(threshold, str) or threshold not in SEVERITY_ORDER:
         raise ConfigError("severity-threshold must be info, warning, or error.")

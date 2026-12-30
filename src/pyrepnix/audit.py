@@ -14,6 +14,9 @@ from pyrepnix.providers.catalog import PROVIDERS_BY_ID
 from pyrepnix.repository.detect import RepositoryContext
 
 DEFAULT_PROVIDER = {
+    "interactions": "playwright-interactions",
+    "visual-regression": "playwright-visual",
+    "runtime-accessibility": "playwright-accessibility",
     "framework": "django-check",
     "monorepo": "monorepo",
     "types": "mypy",
@@ -38,6 +41,9 @@ DEFAULT_PROVIDER = {
 }
 
 REASONS = {
+    "interactions": "Exercise real interactions with a project-owned pytest-playwright suite.",
+    "visual-regression": "Compare screenshots against reviewed project baselines.",
+    "runtime-accessibility": "Run accessibility checks on rendered pages.",
     "framework": "Check deployment readiness, migrations or route contracts for your framework.",
     "monorepo": "Check workspace dependencies and Python version constraints for conflicts.",
     "types": "Annotations are only useful when something checks them.",

@@ -12,7 +12,9 @@ from pyrepnix.runners.command import run_command
 
 def verify(root: Path) -> None:
     (root / "pyproject.toml").write_text(
-        '[tool.pyrepnix.performance]\nrun = true\nbaseline = "reference.json"\n', encoding="utf-8"
+        '[tool.pyrepnix.performance]\nrun = true\nbaseline = "reference.json"\n'
+        '[tool.pyrepnix.performance.budgets."test_speed.py::test_sum"]\nmax-p95-seconds = 10.0\n',
+        encoding="utf-8",
     )
     (root / "test_speed.py").write_text(
         "def test_sum(benchmark):\n"

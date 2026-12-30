@@ -105,6 +105,19 @@ A full check can also collect benchmark tests as part of the regular pytest suit
 
 The optional `benchmark-paths` array selects repository-relative files or directories. If omitted, pytest discovers tests using its normal discovery settings. PyRepnix clears pytest's environment and configuration `addopts` for this invocation to avoid unintended extra report destinations. The optional positive `timeout-seconds` overrides the general execution timeout. A missing executable or plugin, timeout, unsuccessful pytest exit, invalid report, or missing reference benchmark results in a check error. Run `pyrepnix check performance` on a quiet machine for consistent measurements.
 
+### Benchmark budgets
+
+Set optional limits for individual benchmarks by their exact reported `fullname` (or `name` when `fullname` is absent). For example:
+
+```toml
+[tool.pyrepnix.performance.budgets."tests/benchmarks/test_speed.py::test_lookup[small]"]
+max-mean-seconds = 0.005
+max-p95-seconds = 0.008
+max-regression-percent = 4.0
+```
+
+Each budget can specify one or more limits. The absolute mean and p95 limits apply to the current measurement, including new benchmarks. A per-benchmark percentage overrides the global percentage for that benchmark and requires a matching reference. The p95 uses the nearest-rank percentile of the positive finite raw timing samples in `stats.data`, in seconds. Use pytest-benchmark's JSON export with `--benchmark-save-data` when collecting reports for p95 budgets. In automatic mode PyRepnix includes that option when a p95 budget is configured. A timing equal to its limit passes. Missing budgeted benchmarks or missing or invalid timing samples required by a p95 budget cause a check error.
+
 ## Exit codes
 
 - `0` — the selected checks pass.

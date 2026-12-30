@@ -260,6 +260,7 @@ def _static_inputs(task: Task, ctx: RepositoryContext, config: Config) -> dict[s
             "baseline": config.performance_baseline,
             "report": config.performance_report,
             "maximum": config.performance_max_regression_percent,
+            "budgets": {name: asdict(budget) for name, budget in config.performance_budgets.items()},
         }
     return {"entries": snapshot.entries, "settings": settings}
 

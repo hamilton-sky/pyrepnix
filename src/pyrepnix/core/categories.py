@@ -35,6 +35,9 @@ CATEGORIES: dict[str, tuple[str, str]] = {
         "Performance regression",
         "Checks measured benchmark results against a reference and an allowed slowdown.",
     ),
+    "interactions": ("Browser interactions", "Run project-owned Playwright interaction tests."),
+    "visual-regression": ("Visual regression", "Run browser screenshot comparisons against reviewed references."),
+    "runtime-accessibility": ("Runtime accessibility", "Run project-owned browser accessibility tests."),
     "framework": ("Framework checks", "Check web routes and Django deployment and migration readiness."),
     "monorepo": (
         "Monorepo health",

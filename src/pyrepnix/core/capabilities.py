@@ -37,6 +37,9 @@ _DEFINITIONS: dict[str, dict[str, str]] = {
     },
     "duplication": {"duplicate-code": "Identify repeated source code."},
     "security": {"dependency-vulnerabilities": "Check dependencies against vulnerability advisories."},
+    "interactions": {"browser-interactions": "Run interactions against a browser."},
+    "visual-regression": {"visual-comparison": "Exercise project screenshot tests."},
+    "runtime-accessibility": {"browser-accessibility": "Exercise project accessibility tests in a browser."},
     "framework": {
         "django-deployment": "Inspect Django deployment settings.",
         "django-migrations": "Check Django migration drift.",
@@ -86,6 +89,9 @@ _CAPABILITIES_BY_ID = {
 }
 
 PROVIDER_CAPABILITIES: dict[str, tuple[str, ...]] = {
+    "playwright-interactions": ("browser-interactions",),
+    "playwright-visual": ("visual-comparison",),
+    "playwright-accessibility": ("browser-accessibility",),
     "django-check": ("django-deployment",),
     "django-migrations": ("django-migrations",),
     "fastapi-routes": ("routes",),

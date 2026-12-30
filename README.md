@@ -133,7 +133,7 @@ Before applying changes, sync checks all the targets. It stops at the first inst
 
 ## Health categories and built-in providers
 
-The category ids match RepNix's, so reports from both tools line up. Front-end categories (bundle size, CSS, visual regression, and similar) are left out.
+The category ids match RepNix's, so reports from both tools line up. Browser suites are opt-in. Bundle size and CSS analysis remain outside the built-in checks.
 
 | Category | What it protects | Providers |
 | --- | --- | --- |
@@ -149,7 +149,8 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | `framework` | Deployment settings, migrations and routes | Django, FastAPI, Flask |
 | `property-testing` | Property-based testing | Hypothesis (runs inside pytest) |
 | `api-compatibility` | Breaking public API changes | Static Python signature comparison |
-| `performance` | Benchmark slowdowns | Run pytest-benchmark or compare saved JSON reports |
+| `performance` | Benchmark slowdowns and per-test mean and p95 limits | Run pytest-benchmark or compare saved JSON reports |
+| `interactions`, `visual-regression`, `runtime-accessibility` | Browser behavior, screenshots and accessibility | [Project-owned pytest-playwright suites](docs/browser.md) |
 | `monorepo` | Workspace dependency and Python requirements | Built-in consistency check |
 | `architecture` | Import boundaries | Import Linter, native import cycle detection |
 | `secrets` | Committed credentials | Gitleaks |
@@ -166,6 +167,7 @@ The catalog lives in [`src/pyrepnix/providers/catalog.py`](src/pyrepnix/provider
 ## Extensions and regression checks
 
 - [Install a trusted provider plugin](docs/plugins.md) and select it by name with `--plugin` on `audit`, `check` or `categories`. The [example package](examples/provider-plugin/) checks for a README.
+- [Apply an organization policy](docs/organization.md). Use `pyrepnix policy policy.toml service-a service-b` to inspect drift and `pyrepnix check --policy policy.toml` to enforce it.
 - [Schedule dependent checks and reuse results](docs/execution.md). Add `depends-on = ["ruff"]` to a custom check to require a successful lint run first. Use `check --plan` to trace indirect dependencies, cycles and blocked checks. Use `--cache` for repeated local Ruff, static API and saved benchmark comparisons. Baseline writes require fresh results.
 - [Compare public APIs and benchmark results](docs/regressions.md). Configure the source paths and run `pyrepnix snapshot api` on a known-good revision. Run `pyrepnix check api-compatibility` after an edit. For performance, set a reference report and choose either `run = true` to measure the checkout or `report` to compare saved data. Run `pyrepnix check performance`. An explicit request without configured inputs exits 2.
 

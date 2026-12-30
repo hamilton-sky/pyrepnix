@@ -57,6 +57,10 @@ Run pyrepnix COMMAND --help for more examples.""",
     parser.add_argument("--version", action="version", version=f"pyrepnix {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, title="commands", metavar="command")
 
+    policy = sub.add_parser("policy", parents=[common], help="compare repositories with a shared local policy")
+    policy.add_argument("file", type=Path)
+    policy.add_argument("repositories", type=Path, nargs="+", metavar="PATH")
+    policy.add_argument("--format", choices=("text", "json"), default="text")
     graph = sub.add_parser("graph", parents=[common], help="show local workspace dependencies")
     graph.add_argument("--format", choices=("text", "json"), default="text")
     explain = sub.add_parser("explain", parents=[common], help="explain coverage and recommendations for a category")
@@ -187,6 +191,8 @@ Run pyrepnix categories to find provider IDs. Setup asks before changing files."
     setup.add_argument("--yes", action="store_true", help="apply the plan without asking")
 
     categories = sub.add_parser("categories", parents=[common], help="list category names and provider IDs")
+    for command in (audit, check, explain):
+        command.add_argument("--policy", type=Path, help="apply a shared local TOML policy")
     for command in (categories, audit, check, explain):
         command.add_argument(
             "--plugin",
@@ -285,6 +291,17 @@ def main(argv: list[str] | None = None) -> int:
     if not root.is_dir():
         print_diagnostic(f"pyrepnix: {root} is not a directory", file=sys.stderr)
         return EXIT_ERROR
+    if args.command == "policy":
+        from pyrepnix.config.organization import policy_report, render_policy
+        from pyrepnix.core.redaction import redact_text
+
+        try:
+            fleet = policy_report(args.file, [(root / path).resolve() for path in args.repositories])
+            _emit(reporters.render_json(fleet) if args.format == "json" else redact_text(render_policy(fleet)), None)
+        except (ConfigError, OSError, ValueError) as error:
+            print_diagnostic(f"pyrepnix: invalid policy or target: {error}", file=sys.stderr)
+            return EXIT_ERROR
+        return 0 if fleet["compliant"] else 1
     if args.command == "ci-timing":
         if args.max_wall_seconds is not None and args.max_wall_seconds <= 0:
             parser.error("--max-wall-seconds must be positive")
@@ -356,6 +373,36 @@ def main(argv: list[str] | None = None) -> int:
             config.workspace_enabled |= args.category == "monorepo"
             config.package_build |= args.build
             config.coverage_base = args.changed or None
+        if getattr(args, "policy", None):
+            from pyrepnix.config.organization import apply_policy
+
+            config.organization_policy = apply_policy(config, args.policy, ctx=ctx)
+            if args.command == "check":
+                required = set(config.organization_policy["effective"]["required-categories"])
+                required.update(
+                    category
+                    for modes in config.scope_modes.values()
+                    for category, mode in modes.items()
+                    if mode == "required"
+                )
+                if (
+                    args.changed is not None
+                    or args.probes is not None
+                    or args.isolated_imports is not None
+                    or (args.category and required - {args.category})
+                ):
+                    raise ConfigError(
+                        "A partial run cannot verify this policy. Run check --policy FILE without filters."
+                    )
+            if config.organization_policy["violations"] and args.command == "check":
+                raise ConfigError(" ".join(config.organization_policy["violations"]))
+            if args.format != "json":
+                print_diagnostic(
+                    f"Policy {config.organization_policy['name']} {config.organization_policy['version']}",
+                    file=sys.stderr,
+                )
+                for violation in config.organization_policy["violations"]:
+                    print_diagnostic(violation, file=sys.stderr)
         if getattr(args, "plugin", None):
             config.plugins = load_plugins(args.plugin, config)
         if args.command == "categories":
@@ -365,11 +412,13 @@ def main(argv: list[str] | None = None) -> int:
             from pyrepnix.core.redaction import redact_text
 
             insights = explain(ctx, config, args.category) if args.command == "explain" else scope_report(ctx, config)
+            if config.organization_policy:
+                insights["organizationPolicy"] = config.organization_policy
             _emit(
                 reporters.render_json(insights) if args.format == "json" else redact_text(render_insights(insights)),
                 None,
             )
-            return EXIT_ERROR if insights.get("missingRequired") else 0
+            return EXIT_ERROR if insights.get("missingRequired") or config.organization_policy.get("violations") else 0
         if args.command == "audit":
             report = run_audit(ctx, config)
     except ConfigError as error:
@@ -377,12 +426,15 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     if args.command == "audit":
         if args.format == "json":
-            _emit(reporters.render_json(report.to_dict()), None)
+            audit_data = report.to_dict()
+            if config.organization_policy:
+                audit_data["organizationPolicy"] = config.organization_policy
+            _emit(reporters.render_json(audit_data), None)
         elif args.format == "markdown":
             _emit(reporters.render_audit_markdown(report), None)
         else:
             _emit(reporters.render_audit(report, paint, details=args.details), None)
-        return EXIT_ERROR if report.missing_required else 0
+        return EXIT_ERROR if report.missing_required or config.organization_policy.get("violations") else 0
 
     if not ctx.is_python:
         print_diagnostic(
@@ -454,6 +506,8 @@ def main(argv: list[str] | None = None) -> int:
                 ctx, config, args.category, changed, args.isolated_imports, args.probes, preview=True
             )
             plan = preview(tasks, missing, changed, args.history)
+            if config.organization_policy:
+                plan["organizationPolicy"] = config.organization_policy
             _emit(reporters.render_json(plan) if args.format == "json" else render_preview(plan), args.output)
         except (ConfigError, OSError, ValueError, RecursionError) as error:
             print_diagnostic(f"pyrepnix: could not produce check plan: {error}", file=sys.stderr)

@@ -233,7 +233,13 @@ def plan_tasks(
             continue
         detection = detect(provider, ctx, config)
         requested_binary = provider.id in config.infrastructure_tools and provider.id not in config.disabled_providers
-        if not detection.active and not requested_binary:
+        requested_browser = (
+            provider.id.startswith("playwright-")
+            and provider.category in config.browser_suites
+            and provider.id not in config.disabled_providers
+            and provider is PROVIDERS_BY_ID.get(provider.id)
+        )
+        if not detection.active and not (requested_binary or requested_browser):
             continue
         # Hypothesis executes inside pytest, including when property-testing is the only selection.
         offered = (
@@ -270,6 +276,8 @@ def plan_tasks(
                 f"{provider.name} is declared but its `{provider.binary}` command was not found. "
                 f"Install the project's dev dependencies, or run: {install_hint(ctx, str(package))}"
             )
+        if requested_browser and (command is None or not detection.installed):
+            unavailable = "Install pytest-playwright in the project environment and provision the selected browser."
         if requested_binary and command is None:
             unavailable = f"Install {provider.name} and make its executable available on PATH."
         reason = "full check"
@@ -354,7 +362,17 @@ def plan_tasks(
         and (
             config.mode(c) == "required"
             or (
-                c in ("property-testing", "api-compatibility", "performance", "monorepo", "framework")
+                c
+                in (
+                    "property-testing",
+                    "api-compatibility",
+                    "performance",
+                    "monorepo",
+                    "framework",
+                    "interactions",
+                    "visual-regression",
+                    "runtime-accessibility",
+                )
                 and wanted is not None
                 and any(config.mode(c, path) != "off" for path in paths)
             )
@@ -383,6 +401,13 @@ def plan_tasks(
         and not any(task.id == "package-artifacts" for task in tasks)
     ):
         missing.append("package-health/build")
+    if config.organization_policy:
+        limits = config.organization_policy["effective"]
+        planned_ids = {part.id for task in tasks for part in task.parts}
+        if any(key.startswith("min-") for key in limits) and "coverage" not in planned_ids:
+            missing.append("coverage/budget")
+        if "max-complexity" in limits and "complexity" not in planned_ids:
+            missing.append("lint/complexity")
     return tasks, missing
 
 

@@ -42,6 +42,9 @@ def summarize(run: HealthRun, config: Config) -> Row:
     # A multi-category provider reports its first category. Account for changes to
     # secondary categories and severity policy before displaying a trend.
     policy = [
+        config.organization_policy.get("sha256"),
+        config.browser_suites,
+        config.browser_engine,
         config.category_modes,
         config.scope_modes,
         config.severity_threshold,

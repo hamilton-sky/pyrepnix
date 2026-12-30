@@ -447,5 +447,6 @@ def run_check(
             "cache": cache,
             "strict": config.strict,
             "verifyCoverage": config.verify_coverage,
+            **({"organizationPolicy": config.organization_policy} if config.organization_policy else {}),
         },
     )

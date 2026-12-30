@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 (2026-12-30)
+
+- Run project-owned Playwright suites for interactions, visual regression and runtime accessibility. Skipped suites or missing browser evidence cannot pass.
+- Set per-benchmark mean and p95 budgets. Percentiles require raw timing samples.
+- Compare repositories against a shared TOML policy and enforce stricter limits in checks. Reports identify the policy and partial checks cannot certify broader requirements.
+
 ## 0.9.0 (2026-12-30)
 
 - Select Checkov and Trivy for local infrastructure configuration checks. Missing requested tools and unusable reports make checks incomplete.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pyrepnix.providers.artifacts import PACKAGE_ARTIFACTS
 from pyrepnix.providers.base import Provider
+from pyrepnix.providers.browser import BROWSER_PROVIDERS
 from pyrepnix.providers.ci import CI_PROVIDERS
 from pyrepnix.providers.custom_tests import TEST_SCRIPTS as TEST_SCRIPTS
 from pyrepnix.providers.custom_tests import test_command as test_command
@@ -66,6 +67,7 @@ PROVIDERS: tuple[Provider, ...] = (
     *REGRESSION_PROVIDERS,
     MONOREPO,
     PACKAGE_ARTIFACTS,
+    *BROWSER_PROVIDERS,
     *FRAMEWORK_PROVIDERS,
     *INFRA_PROVIDERS,
     *QUALITY_PROVIDERS,
