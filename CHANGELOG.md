@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (2026-12-30)
+
+- Fail incomplete native test runs with exit 2 and protect reviewed findings when no tests execute. Explicit or required property testing now verifies that a Hypothesis test ran. Native unittest discovery reports structured counts for each invocation.
+- Choose providers with `setup --interactive`. Preview or apply plans across trusted repositories with `sync`, or check for drift with `sync --ci`.
+- Recover pyrepnix configuration edits after installer failures when the file has not changed since setup wrote it.
+- Report runner overlap, the longest queue and the slowest measured steps in `ci-timing`. Set an optional elapsed-time budget with `--max-wall-seconds`.
+- Separate check planning, provider families, runners and output parsers. Exercise the CLI against six pinned Python projects and real failing property tests.
+
 ## 0.4.0 (2026-12-16)
 
 - Target a directory with `--isolated-imports` and configure independent working directories and search paths for nested suites. Group failures by cause and suggest local import roots without changing the search path.

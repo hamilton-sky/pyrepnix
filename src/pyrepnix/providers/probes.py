@@ -9,7 +9,7 @@ from pathlib import Path
 from pyrepnix.config.settings import Probe
 from pyrepnix.core.models import Finding
 from pyrepnix.providers.base import Outcome
-from pyrepnix.providers.catalog import _python
+from pyrepnix.providers.execution import _python
 from pyrepnix.providers.imports import directory_error
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.runners.command import run_command

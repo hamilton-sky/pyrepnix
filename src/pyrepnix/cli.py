@@ -65,6 +65,15 @@ Run pyrepnix COMMAND --help for more examples.""",
     timing.add_argument("--format", choices=("text", "json"), default="text")
     timing.add_argument("--output", type=Path)
 
+    timing.add_argument("--max-wall-seconds", type=int, metavar="N", help="exit 1 when elapsed time exceeds N seconds")
+
+    sync = sub.add_parser("sync", parents=[common], help="review or apply setup across trusted repositories")
+    sync.add_argument("roots", nargs="+", type=Path, metavar="PATH", help="repository directories relative to -C")
+    sync.add_argument("--select", action="extend", nargs="+", metavar="ID", help="provider IDs (put after paths)")
+    sync.add_argument("--dry-run", action="store_true", help="show plans without applying them")
+    sync.add_argument("--ci", action="store_true", help="check for pending changes without writing, exit 1 on drift")
+    sync.add_argument("--yes", action="store_true", help="apply all reviewed plans without prompting")
+
     audit = sub.add_parser("audit", parents=[common], help="see existing checks and gaps (read-only)")
     audit.add_argument("--details", action="store_true", help="show detection evidence and all recommendations")
     audit.add_argument("--format", choices=("text", "json", "markdown"), default="text")
@@ -148,6 +157,7 @@ Run pyrepnix categories to find provider IDs. Setup asks before changing files."
         "--select", nargs="+", action="extend", metavar="ID", help="provider IDs separated by spaces or commas"
     )
     setup.add_argument("--apply-plan", type=Path, metavar="FILE", help="apply a plan saved with --plan --format json")
+    setup.add_argument("--interactive", action="store_true", help="choose providers and review changes in a terminal")
     setup.add_argument("--yes", action="store_true", help="apply the plan without asking")
 
     sub.add_parser("categories", parents=[common], help="list category names and provider IDs")
@@ -175,6 +185,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(argv)
+    if args.command == "setup" and args.interactive and (args.plan or args.apply_plan or args.select or args.yes):
+        parser.error("--interactive cannot be combined with --plan, --apply-plan, --select or --yes")
+    if args.command == "sync" and args.yes and (args.dry_run or args.ci):
+        parser.error("--yes cannot be combined with --dry-run or --ci")
     if args.command == "setup" and args.format is not None and not args.plan:
         parser.error("--format is only accepted with --plan")
     if args.command == "setup" and args.yes and args.plan:
@@ -210,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pyrepnix: {root} is not a directory", file=sys.stderr)
         return EXIT_ERROR
     if args.command == "ci-timing":
+        if args.max_wall_seconds is not None and args.max_wall_seconds <= 0:
+            parser.error("--max-wall-seconds must be positive")
         if (args.run is None) == (args.file is None):
             parser.error("ci-timing needs a jobs JSON file or --run ID")
         if args.compare_previous and args.run is None:
@@ -222,11 +238,31 @@ def main(argv: list[str] | None = None) -> int:
             )
             if args.compare:
                 timing["comparison"] = ci_timing.compare(timing, ci_timing.from_file(args.compare))
+            if args.max_wall_seconds is not None:
+                limit = args.max_wall_seconds * 1000
+                timing["budget"] = {"maxWallMs": limit, "exceeded": timing["wallMs"] > limit}
             _emit(reporters.render_json(timing) if args.format == "json" else ci_timing.render(timing), args.output)
         except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
             print(f"pyrepnix: could not analyze CI timing: {error}", file=sys.stderr)
             return EXIT_ERROR
-        return 0
+        return int(timing.get("budget", {}).get("exceeded", False))
+
+    paint = Painter(use_color() and not getattr(args, "no_color", False) and getattr(args, "output", None) is None)
+    if args.command in ("setup", "sync"):
+        select = [i.strip() for arg in args.select for i in arg.split(",") if i.strip()] if args.select else None
+        if select == []:
+            parser.error("--select needs at least one provider id")
+        if args.command == "sync":
+            from pyrepnix.sync import run_sync
+
+            return run_sync(
+                [root / path for path in args.roots],
+                select=select,
+                dry_run=args.dry_run,
+                ci=args.ci,
+                yes=args.yes,
+                render=lambda p: reporters.render_setup_plan(p, paint),
+            )
     ctx = detect_repository(root)
     try:
         if args.command in ("check", "fix"):
@@ -237,8 +273,6 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as error:
         print(f"pyrepnix: invalid configuration: {error}", file=sys.stderr)
         return EXIT_ERROR
-    paint = Painter(use_color() and not getattr(args, "no_color", False) and getattr(args, "output", None) is None)
-
     if args.command == "audit":
         report = run_audit(ctx, config)
         if args.format == "json":
@@ -268,9 +302,10 @@ def main(argv: list[str] | None = None) -> int:
         return fixed.exit_code
 
     if args.command == "setup":
-        select = [i.strip() for arg in args.select for i in arg.split(",") if i.strip()] if args.select else None
-        if select == []:
-            parser.error("--select needs at least one provider id")
+        if args.interactive:
+            from pyrepnix.interactive import run_interactive_setup
+
+            return run_interactive_setup(ctx, config, render=lambda p: reporters.render_setup_plan(p, paint))
         try:
             if args.apply_plan is not None:
                 setup_plan = load_saved_plan(ctx, config, args.apply_plan)

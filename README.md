@@ -72,12 +72,28 @@ A tool counts as **active** only when the project has it (declared as a dependen
 | `pyrepnix check --write-baseline` | Record reviewed current findings so CI fails only on new ones. | Yes |
 | `pyrepnix check --prune-baseline` | Remove resolved findings from the baseline without absorbing new ones. | Yes |
 | `pyrepnix setup --plan [--format json] [--select ids]` | Preview the packages, install command, and `[tool.X]` sections to add. `--select` plans the listed provider ids instead of the baseline. | No |
+| `pyrepnix setup --interactive` | Choose tools by name or number in a terminal, then review and confirm the plan. | After confirmation |
+| `pyrepnix sync PATH [PATH ...] [--dry-run]` | Preview setup across trusted repositories. Omit `--dry-run` to apply after confirmation. | On apply |
+| `pyrepnix sync PATH [PATH ...] --ci` | Check for pending setup steps and exit 1 if any remain. | No |
 | `pyrepnix setup [--yes]` | Show the plan, ask `Apply this plan? [y/N]`, append the sections to `pyproject.toml`, and run the install command. Off a terminal it needs `--yes`. | Yes |
 | `pyrepnix setup --apply-plan <file> [--yes]` | Apply a plan saved with `setup --plan --format json`, only if the repository still matches it. | Yes |
 | `pyrepnix fix [category] [--no-check]` | Run the active providers' auto-fixers, then re-check the fixed categories. | Yes |
 | `pyrepnix categories` | List health categories and their provider IDs. | No |
 
 Use `-C <path>` before or after the command to point at another repository. With `--changed`, the next positional argument is a Git revision. Use `pyrepnix check lint --changed origin/main` to include committed changes.
+
+### Set up several projects
+
+```bash
+pyrepnix setup --interactive
+pyrepnix sync ./api ./worker --dry-run --select ruff pytest
+pyrepnix sync ./api ./worker --ci --select ruff pytest
+pyrepnix sync ./api ./worker --select ruff pytest
+```
+
+Give `sync` explicit, non-overlapping directories relative to `-C` or the current directory. Put provider IDs after the paths. The default selection uses each project's recommendations. Review mode shows each plan and asks once. For unattended application to trusted projects, pass `--yes`. Both `--ci` and `--dry-run` are read-only and reject `--yes`. Manual steps count as pending in CI.
+
+Before applying changes, sync checks all the targets. It stops at the first installation failure and leaves previously completed repositories in place. If an installer fails, pyrepnix restores its own edits to `pyproject.toml` when the file still matches what it wrote. It preserves intervening changes and prints recovery instructions. Review the manifest, lockfiles and environment for changes made by the installer.
 
 ### Exit codes
 
@@ -110,6 +126,8 @@ The category ids match RepNix's, so reports from both tools line up. Front-end c
 | `release` | Release metadata | built-in check (version, description, readme, license, changelog) |
 | `ci` | GitHub Actions workflows | actionlint, zizmor |
 | `package-health` | What PyPI consumers get | validate-pyproject, twine check, built-in check of the PyPI publishing workflow (trusted publishing) |
+
+Use `pyrepnix check property-testing` to run the pytest suite that carries Hypothesis tests. This includes ordinary pytest tests. A full check shares the run with the tests category. When selected explicitly or required, this check needs at least one Hypothesis test to reach pytest’s call phase without being skipped. A temporary pytest plugin observes execution. Missing providers, deselected properties and all-skipped properties give exit 2. Test counts cover the whole suite. Each property counts as one test regardless of how many examples Hypothesis generates.
 
 The catalog lives in [`src/pyrepnix/providers/catalog.py`](src/pyrepnix/providers/catalog.py).
 
@@ -154,6 +172,8 @@ severity = "error"
 ```
 
 **Tests.** pyrepnix runs pytest when the project uses it, otherwise `python -m unittest discover`. A runner script at a conventional path (`tests/run.sh`, `tests/run_tests.sh`, `scripts/test.sh`, `scripts/run_tests.sh`, `run_tests.sh`, `test.sh`, ...) replaces unittest discovery, and `[tool.pyrepnix.tests] command` replaces both pytest and unittest. A non-zero exit is one finding with the end of the output.
+
+Native test discovery that finds no tests, or a report showing every test skipped, gives exit 2. These runs cannot resolve or prune reviewed findings. A project that writes its own JUnit report or disables JUnit keeps its settings. In that case pyrepnix can observe execution but counts may stay unknown. A passing pytest run with unknown counts cannot clear previous pytest findings. Removing a previously recorded test provider or workspace also blocks baseline updates. If you intentionally retire a suite, review and remove its obsolete baseline entries before checking again. For strict evidence requirements use the report configuration below.
 
 ### Verify a custom test run
 
@@ -315,19 +335,21 @@ Analyze a completed run with an authenticated GitHub CLI, or work offline with s
 ```bash
 pyrepnix ci-timing --repo hamilton-sky/pyrepnix --run 49831261571 --compare-previous
 pyrepnix ci-timing jobs.json --compare previous.json --format json --output timing.json
+pyrepnix ci-timing jobs.json --max-wall-seconds 300
 ```
 
 The online form reads job pages via `gh api`. The comparison looks through the last 30 completed runs of the same workflow for a previous success on the same event and, outside pull requests, the same branch. The offline form accepts one response or all pages from `gh api --paginate`. Comparisons match job names and list added and removed jobs separately.
 
 - Elapsed time spans the first job's creation through the final job's completion. If a creation timestamp is missing, the start time is used and the queue duration stays unknown. The sum of runner times measures resource use and can exceed elapsed time when jobs overlap.
 - Queue time runs from job creation to runner start. Setup includes leading checkout, tool setup, cache and install steps identified by name. Execution starts at the first work step and ends at post-job cleanup. Without step timestamps these phase estimates stay unknown.
+- The report shows peak simultaneous runners, the longest measured queue and up to five slowest steps with both timestamps. A runner that finishes when another starts counts only once. Use `--max-wall-seconds N` to exit 1 when elapsed time exceeds a positive integer budget. The report is still written, including `budget.exceeded` in JSON.
 - The report identifies the last jobs to finish. For a precise dependency path, include `needs` arrays of upstream job names on all jobs, with `[]` for independent jobs. GitHub's jobs API omits those edges, so the estimated path follows the latest job that finished within five seconds before the next job was created. A timing coincidence alone cannot establish a dependency.
 
 This repository's [CI timing workflow](.github/workflows/timing.yml) publishes a job summary after CI and release runs. It uses the default branch and read-only access. Timing analysis runs separately from the release gate.
 
 ## Security and trust
 
-Only the explicit `ci-timing --run` option asks GitHub for timing data. Only `pyrepnix setup` installs tools. `setup` asks first (or needs `--yes`), only appends to `pyproject.toml` (existing bytes and `[tool.X]` sections are never rewritten), and recomputes a saved plan before applying it, so the commands run never come from the plan file. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest or unittest runs your tests (once: when coverage.py is active, the suite runs under coverage and both results come from that run). Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
+Only the explicit `ci-timing --run` option asks GitHub for timing data. Both `setup` and `sync` can install tools and run package managers. Use them only on trusted repositories. They ask first unless given `--yes`. Pyrepnix appends configuration sections, while the installer may edit project files. Setup recomputes saved plans before applying them so commands never come from the plan file. It runs tools with argument lists (never a shell) from the project's own virtual environment (`.venv`, `venv`), from `uv run --no-sync`, `poetry run` and similar, or from `PATH`. Running a check still executes project code: pytest or unittest runs your tests (once: when coverage.py is active, the suite runs under coverage and both results come from that run). Some providers you choose may use the network themselves; for example, pip-audit queries PyPI and OSV.
 
 ## Development
 
@@ -340,6 +362,18 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pyrepnix check      # pyrepnix checks itself
 ```
+
+### How the CLI fits together
+
+- [Repository detection](src/pyrepnix/repository/detect.py) discovers configuration and workspaces. [Provider detection](src/pyrepnix/providers/base.py) evaluates project evidence and runner prerequisites for audit, setup and check.
+- [Planning](src/pyrepnix/planning.py) selects tasks, scopes and changed files. Both `check --plan` and the [executor](src/pyrepnix/check.py) consume that plan. The executor runs providers, aggregates evidence and decides the exit code.
+- [Provider families](src/pyrepnix/providers/catalog.py) register tool definitions. Add parsers under [normalizers](src/pyrepnix/providers/normalizers) and test real tool output plus failure modes. Keep report formatting out of providers.
+- [Baseline management](src/pyrepnix/config/baseline.py) determines whether a previous failure was rechecked. [Reporters](src/pyrepnix/reporting) present the same run in different formats.
+- [Interactive setup](src/pyrepnix/interactive.py) and [sync](src/pyrepnix/sync.py) both use the [setup planner and installer](src/pyrepnix/setup.py). Keep confirmation, file checks and rollback in the shared application path.
+
+### Compatibility checks
+
+With pyrepnix installed in the active environment, run `python scripts/check_integrity.py` with pytest and Hypothesis installed to reproduce the test and baseline checks. Run `python scripts/compatibility.py` with Git and network access to check pinned FastAPI, Django, Flask, Requests, Pydantic and Click revisions. The [weekly workflow](.github/workflows/compatibility.yml) runs audit and setup previews, checks detected providers, scopes and environment managers, and verifies each checkout stays clean. It does not install upstream dependencies or run their test suites.
 
 ## Credits
 

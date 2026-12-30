@@ -11,6 +11,8 @@ Status = Literal["pass", "warn", "fail", "error", "skipped"]
 Priority = Literal["baseline", "optional", "advanced"]
 Coverage = Literal["covered", "partial", "missing", "not-applicable", "off"]
 
+TEST_CATEGORIES = frozenset({"tests", "property-testing"})
+
 SEVERITY_ORDER: dict[str, int] = {"info": 0, "warning": 1, "error": 2}
 
 
@@ -117,10 +119,18 @@ class HealthResult:
     diagnostic: dict[str, Any] = field(default_factory=dict)
 
     @property
+    def incomplete(self) -> bool:
+        return self.status == "error" or (
+            self.category in TEST_CATEGORIES
+            and (
+                (self.test_counts is not None and self.test_counts.executed == 0)
+                or (self.provider in ("pytest", "unittest") and self.status == "warn" and not self.findings)
+            )
+        )
+
+    @property
     def test_evidence(self) -> str:
-        if self.provider in ("pytest", "unittest") and self.status == "warn" and not self.findings:
-            return "incomplete"  # Native discovery reported an empty run.
-        if self.status in ("error", "skipped") or (self.test_counts and self.test_counts.executed == 0):
+        if self.incomplete or self.status == "skipped":
             return "incomplete"
         return "verified" if self.test_counts else "unknown"
 
@@ -150,13 +160,13 @@ class HealthResult:
             "configured": self.configured,
             "available": self.available,
             "executed": self.executed,
-            "incomplete": self.status == "error",
+            "incomplete": self.incomplete,
             "reason": self.reason,
             "paths": self.paths,
             "toolVersion": self.tool_version,
             "findings": [f.to_dict() for f in self.visible_findings(only_new)],
         }
-        if self.category == "tests":
+        if self.category in TEST_CATEGORIES:
             counts = self.test_counts
             data["testCounts"] = counts.to_dict() if counts else None
             data["testEvidence"] = self.test_evidence

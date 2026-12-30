@@ -123,6 +123,35 @@ def _critical_path(jobs: list[Job]) -> tuple[list[str], str]:
     return list(reversed(path)), source
 
 
+def _bottlenecks(jobs: list[Job], rows: list[Row]) -> Row:
+    """Report actual runner overlap and measured steps separately from inferred phases."""
+    events = [(t, delta) for j in jobs if j.end > j.start for t, delta in ((j.start, 1), (j.end, -1))]
+    peak = active = 0
+    for _, delta in sorted(events):  # retire jobs before counting starts at the same instant
+        active += delta
+        peak = max(peak, active)
+
+    steps: list[Row] = []
+    for job, row in zip(jobs, rows, strict=True):
+        if not isinstance(row.get("steps"), list):
+            continue
+        for step in row["steps"]:
+            if not isinstance(step, dict) or step.get("conclusion") == "skipped":
+                continue
+            if not step.get("started_at") or not step.get("completed_at"):
+                continue
+            start, end = _ms(step["started_at"]), _ms(step["completed_at"])
+            if end < start:
+                raise ValueError(f"step timestamps out of order for {job.name}")
+            steps.append({"job": job.name, "name": step.get("name"), "durationMs": end - start})
+    queues = [(j.start - j.created, j.name) for j in jobs if j.created is not None]
+    return {
+        "peakParallelJobs": peak,
+        "longestQueue": {"name": max(queues)[1], "durationMs": max(queues)[0]} if queues else None,
+        "slowestSteps": sorted(steps, key=lambda step: step["durationMs"], reverse=True)[:5],
+    }
+
+
 def analyze(data: Row) -> Row:
     rows = data.get("jobs")
     if not isinstance(rows, list) or any(not isinstance(j, dict) for j in rows):
@@ -133,9 +162,8 @@ def analyze(data: Row) -> Row:
         if len({row.get(key) for row in rows if row.get(key) is not None}) > 1:
             raise ValueError("jobs must belong to one run and attempt")
     jobs = []
-    for row in rows:
-        if row.get("conclusion") == "skipped":
-            continue
+    completed = [row for row in rows if row.get("conclusion") != "skipped"]
+    for row in completed:
         if row.get("status", "completed") != "completed":
             raise ValueError("wait for the workflow to finish before analyzing it")
         jobs.append(Job.parse(row))
@@ -151,6 +179,7 @@ def analyze(data: Row) -> Row:
         "workflow": rows[0].get("workflow_name"),
         "revision": rows[0].get("head_sha"),
         "wallMs": end - start,
+        **_bottlenecks(jobs, completed),
         "runnerMs": sum(j.end - j.start for j in jobs),
         "finishingJobs": [j.name for j in jobs if j.end == end],
         "criticalPath": path,
@@ -270,6 +299,16 @@ def render(report: Row) -> str:
     for row in report["jobs"]:
         fields = ("queueMs", "setupMs", "executionMs", "cleanupMs", "runnerMs")
         lines.append("".join(f"{_seconds(row[key]):>10}" for key in fields) + f"  {row['name']}")
+    lines.append(f"Peak parallel jobs: {report['peakParallelJobs']}")
+    if queue := report["longestQueue"]:
+        lines.append(f"Longest queue: {_seconds(queue['durationMs'])}  {queue['name']}")
+    if report["slowestSteps"]:
+        lines.append("Slowest measured steps:")
+        for step in report["slowestSteps"]:
+            lines.append(f"  {_seconds(step['durationMs'])}  {step['job']} / {step['name']}")
+    if budget := report.get("budget"):
+        status = "exceeded" if budget["exceeded"] else "met"
+        lines.append(f"Elapsed time budget {_seconds(budget['maxWallMs'])} {status}")
     if reason := report.get("comparisonUnavailable"):
         lines.append(f"Comparison unavailable: {reason}")
     if diff := report.get("comparison"):

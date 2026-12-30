@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -64,7 +65,8 @@ def test_prune_baseline_drops_resolved(repo, capsys) -> None:
     repo.tool("ruff", stdout="[]")
     repo.tool("pytest", stdout="FAILED tests/test_demo.py::test_ok - boom\n", exit_code=1)
     assert run(repo, capsys, "check", "--write-baseline")[0] == 0
-    repo.tool("pytest", stdout="1 passed")
+    script = repo.root / ".venv" / "bin" / "pytest"
+    script.write_text(f"#!{sys.executable}\nimport pytest\nraise SystemExit(pytest.main())\n")
     assert run(repo, capsys, "check", "--prune-baseline")[0] == 0
     data = json.loads((repo.root / ".pyrepnix-baseline.json").read_text())
     assert data["entries"] == []

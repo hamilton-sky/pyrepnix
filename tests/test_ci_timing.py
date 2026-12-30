@@ -160,3 +160,28 @@ def test_cli_rejects_invalid_options_and_gh_failures(monkeypatch, capsys):
     assert main(["ci-timing", "--repo", "org/project", "--run", "1"]) == 2
     assert "access denied" in capsys.readouterr().err
     assert main(["ci-timing", "--repo", "../repo", "--run", "1"]) == 2
+
+
+def test_measured_steps_parallelism_and_queue():
+    steps = [dict(step("test", 6), completed_at=stamp(20)), step("incomplete", 20)]
+    rows = [job("a", steps=steps), job("b", start=10), job("c", created=30, start=30, end=40)]
+    report = ci_timing.analyze({"jobs": [{"conclusion": "skipped"}, *rows]})
+    assert report["peakParallelJobs"] == 2
+    assert report["longestQueue"] == {"name": "b", "durationMs": 10000}
+    assert report["slowestSteps"] == [{"job": "a", "name": "test", "durationMs": 14000}]
+    assert "14.00s  a / test" in ci_timing.render(report)
+    steps[0]["completed_at"] = stamp(1)
+    with pytest.raises(ValueError, match="step timestamps"):
+        ci_timing.analyze({"jobs": rows})
+
+
+def test_wall_budget_is_inclusive_and_outputs_report(tmp_path, capsys):
+    path = tmp_path / "jobs.json"
+    path.write_text(json.dumps({"jobs": [job()]}))
+    args = ["ci-timing", str(path), "--max-wall-seconds"]
+    assert main([*args, "30"]) == 0
+    assert "budget 30.00s met" in capsys.readouterr().out
+    assert main([*args, "29", "--format", "json"]) == 1
+    assert json.loads(capsys.readouterr().out)["budget"] == {"maxWallMs": 29000, "exceeded": True}
+    with pytest.raises(SystemExit):
+        main([*args, "0"])

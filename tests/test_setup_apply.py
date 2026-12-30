@@ -226,9 +226,9 @@ def test_a_failing_installer_exits_2_with_its_output(uv_repo, capsys) -> None:
     captured = capsys.readouterr()
     assert "resolver said no" in captured.err + captured.out
     assert "network is down" in captured.err + captured.out
-    assert "already added" in captured.err
-    assert (uv_repo.root / "pyproject.toml").read_bytes().startswith(old)
-    assert MARKER in (uv_repo.root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "Rolled back" in captured.err
+    assert "virtual environment" in captured.err
+    assert (uv_repo.root / "pyproject.toml").read_bytes() == old
 
 
 def test_hatch_prints_the_manual_step_and_exits_0(repo, capsys) -> None:
@@ -268,3 +268,78 @@ def test_round_trip_leaves_nothing_to_add(uv_repo, capsys) -> None:
     assert setup(uv_repo, "--plan", "--format", "json") == 0
     second = json.loads(capsys.readouterr().out)
     assert second["nothingToAdd"] is True
+
+
+def test_a_failing_installer_removes_an_unchanged_new_pyproject(uv_repo, capsys) -> None:
+    install_fake(uv_repo, exit_code=3)
+    path = uv_repo.root / "pyproject.toml"
+    path.unlink()
+    assert setup(uv_repo, "--yes", "--select", "mypy") == 2
+    assert not path.exists()
+    assert "Rolled back" in capsys.readouterr().err
+
+
+def test_a_failing_installer_that_edits_project_files_preserves_all_edits(uv_repo, capsys) -> None:
+    installer = uv_repo.root / ".venv" / "bin" / "uv"
+    installer.write_text(
+        f"#!{sys.executable}\n"
+        "from pathlib import Path\n"
+        "project = Path('pyproject.toml')\n"
+        "project.write_bytes(project.read_bytes() + b'\\n# concurrent edit\\n')\n"
+        "Path('uv.lock').write_text('version = 2\\n')\n"
+        "raise SystemExit(3)\n"
+    )
+    installer.chmod(installer.stat().st_mode | stat.S_IEXEC)
+    assert setup(uv_repo, "--yes", "--select", "mypy") == 2
+    text = (uv_repo.root / "pyproject.toml").read_text()
+    assert MARKER in text
+    assert "# concurrent edit" in text
+    assert (uv_repo.root / "uv.lock").read_text() == "version = 2\n"
+    err = capsys.readouterr().err
+    assert "Could not safely roll back" in err
+    assert "[tool.mypy]" in err
+    assert "uv.lock" in err
+
+
+@pytest.mark.parametrize("failure", ["timeout", "spawn", "interrupt"])
+def test_interrupted_installer_rolls_back_sections(uv_repo, monkeypatch, capsys, failure) -> None:
+    from pyrepnix.runners.command import CommandResult
+
+    install_fake(uv_repo)
+    path = uv_repo.root / "pyproject.toml"
+    before = path.read_bytes()
+
+    def fail(args, cwd, timeout):
+        if failure == "interrupt":
+            raise KeyboardInterrupt
+        return CommandResult(
+            args,
+            "",
+            "",
+            None,
+            1,
+            timed_out=failure == "timeout",
+            spawn_error="cannot start" if failure == "spawn" else None,
+        )
+
+    monkeypatch.setattr("pyrepnix.setup.run_command", fail)
+    assert setup(uv_repo, "--yes") == 2
+    assert path.read_bytes() == before
+    assert "Rolled back" in capsys.readouterr().err
+
+
+def test_an_edit_during_confirmation_prevents_install_and_append(uv_repo, monkeypatch, capsys) -> None:
+    install_fake(uv_repo)
+    path = uv_repo.root / "pyproject.toml"
+    old = path.read_bytes()
+    monkeypatch.setattr(sys, "stdin", Terminal(None))
+
+    def confirm(_):
+        uv_repo.write("uv.lock", "version = 2\n")
+        return "yes"
+
+    monkeypatch.setattr("builtins.input", confirm)
+    assert setup(uv_repo) == 2
+    assert "uv.lock changed" in capsys.readouterr().err
+    assert calls(uv_repo) == []
+    assert path.read_bytes() == old

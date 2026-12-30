@@ -1,0 +1,68 @@
+"""Choose additional quality tools in a terminal, then preview the exact setup plan."""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+
+from pyrepnix.config.settings import Config
+from pyrepnix.providers.base import REPLACED_BY_TEST_COMMAND, detect
+from pyrepnix.providers.catalog import PROVIDERS
+from pyrepnix.repository.detect import RepositoryContext
+from pyrepnix.setup import SetupError, SetupPlan, apply_plan, build_plan, prepare_plan
+
+
+def run_interactive_setup(ctx: RepositoryContext, config: Config, *, render: Callable[[SetupPlan], str]) -> int:
+    if not sys.stdin.isatty():
+        print("pyrepnix: --interactive requires a terminal; use --select or --plan instead.", file=sys.stderr)
+        return 2
+
+    baseline = build_plan(ctx, config, None)
+    candidates = [
+        provider
+        for provider in PROVIDERS
+        if provider.applies(ctx)
+        and not provider.builtin
+        and provider.id not in config.disabled_providers
+        and not (config.test_command and provider.id in REPLACED_BY_TEST_COMMAND)
+        and any(config.mode(category) != "off" for category in provider.categories)
+        and not detect(provider, ctx, config).active
+    ]
+    if not candidates:
+        print("No additional applicable tools to select.")
+        return 0
+    default = [p.id for p in candidates if p.id in baseline.providers]
+    ids = [p.id for p in candidates]
+    print("Choose tools to set up:")
+    for index, provider in enumerate(candidates, 1):
+        recommended = " (recommended)" if provider.id in default else ""
+        print(f"  {index:2}. {provider.id}{recommended} [{provider.category}] — {provider.description}")
+    print("Enter provider IDs or numbers separated by spaces or commas.")
+    print(f"Press Enter to select {', '.join(default) or 'no tools'}, or enter q to cancel.")
+    while True:
+        try:
+            answer = input("Tools: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 1
+        if answer.lower() == "q":
+            return 1
+        selected = default if not answer else []
+        unknown = []
+        for token in answer.replace(",", " ").split():
+            if token.isdecimal() and len(token) <= len(str(len(ids))) and 1 <= int(token) <= len(ids):
+                selected.append(ids[int(token) - 1])
+            elif token in ids:
+                selected.append(token)
+            else:
+                unknown.append(token)
+        if unknown or (answer and not selected):
+            print(f"Invalid tool selection: {', '.join(unknown) or answer}. Try again.", file=sys.stderr)
+            continue
+        try:
+            plan = build_plan(ctx, config, selected)
+            prepare_plan(ctx, plan, require_installer=False)
+        except SetupError as error:
+            print(f"pyrepnix: {error}", file=sys.stderr)
+            continue
+        return apply_plan(ctx, config, plan, yes=False, render=render)

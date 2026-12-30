@@ -13,7 +13,7 @@ from pathlib import Path
 from pyrepnix.config.settings import Config, ImportSuite
 from pyrepnix.core.models import Finding
 from pyrepnix.providers.base import Outcome, Provider, RunInput
-from pyrepnix.providers.catalog import _python
+from pyrepnix.providers.execution import _python
 from pyrepnix.repository.detect import RepositoryContext
 from pyrepnix.repository.scopes import scope_of
 from pyrepnix.runners.command import run_command

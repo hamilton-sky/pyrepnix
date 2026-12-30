@@ -14,7 +14,7 @@ from typing import Any
 
 from pyrepnix.audit import run_audit
 from pyrepnix.config.settings import Config, suggest
-from pyrepnix.providers.base import Provider, detect
+from pyrepnix.providers.base import REPLACED_BY_TEST_COMMAND, Provider, detect, provider_applies
 from pyrepnix.providers.catalog import PROVIDERS, PROVIDERS_BY_ID
 from pyrepnix.providers.targets import source_targets
 from pyrepnix.repository.detect import RepositoryContext
@@ -37,6 +37,7 @@ INSTALL_PREFIX = {
 }
 APPEND_MARKER = "# Added by pyrepnix setup"
 NO_CONFIG_FALLBACK = "it needs project-specific configuration; see its documentation."
+NOT_APPLICABLE = "does not apply to this repository, so nothing is added."
 
 
 class SetupError(Exception):
@@ -67,6 +68,10 @@ class SetupPlan:
     @property
     def nothing_to_add(self) -> bool:
         return not self.packages and not self.sections
+
+    @property
+    def has_pending_steps(self) -> bool:
+        return not self.nothing_to_add or any(not step.endswith(NOT_APPLICABLE) for step in self.manual)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -179,6 +184,25 @@ def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None)
     ids = list(dict.fromkeys(ids))
 
     plan = SetupPlan(root=str(ctx.root), env_manager=ctx.env_manager, select=select)
+    for provider_id in tuple(ids):
+        provider = PROVIDERS_BY_ID[provider_id]
+        prerequisite = provider.requires
+        if (
+            prerequisite is None
+            or not provider_applies(provider, ctx, config)
+            or detect(prerequisite, ctx, config).active
+        ):
+            continue
+        disabled = prerequisite.id in config.disabled_providers or (
+            config.test_command and prerequisite.id in REPLACED_BY_TEST_COMMAND
+        )
+        if disabled or not provider_applies(prerequisite, ctx, config):
+            plan.manual.append(
+                f"{provider.name}: enable the {prerequisite.id} provider in pyrepnix before running this check."
+            )
+        elif prerequisite.id not in ids:
+            ids.append(prerequisite.id)
+
     planned: list[str] = []
     for provider_id in ids:
         provider = PROVIDERS_BY_ID[provider_id]
@@ -187,7 +211,7 @@ def build_plan(ctx: RepositoryContext, config: Config, select: list[str] | None)
             continue
         planned.append(provider_id)
         if not provider.applies(ctx):
-            plan.manual.append(f"{provider.name}: does not apply to this repository, so nothing is added.")
+            plan.manual.append(f"{provider.name}: {NOT_APPLICABLE}")
             continue
         if provider.binary_only:
             plan.manual.append(f"{provider.name}: install the `{provider.binary}` binary ({provider.docs}).")
@@ -314,6 +338,99 @@ def _appended_text(old_text: str, old: dict[str, Any], sections: list[PlannedSec
     return new_text, None
 
 
+@dataclass(frozen=True)
+class PreparedSetup:
+    install: list[str] | None
+    old_bytes: bytes | None
+    new_bytes: bytes
+
+
+def _check_plan_files(ctx: RepositoryContext, plan: SetupPlan) -> None:
+    if plan.root != str(ctx.root):
+        raise SetupError("the plan belongs to another repository, nothing was changed.")
+    for name in ("pyproject.toml", *ENV_FILES):
+        path = ctx.root / name
+        try:
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            actual = None
+        except OSError as error:
+            raise SetupError(f"cannot read {name}, nothing was changed: {error}") from error
+        if actual != plan.files.get(name):
+            raise SetupError(f"{name} changed since the plan was built; make a new plan.")
+
+
+def prepare_plan(ctx: RepositoryContext, plan: SetupPlan, *, require_installer: bool = True) -> PreparedSetup:
+    """Validate the plan and prepare the exact append without changing the repository."""
+    if plan.conflicts:
+        reasons = "; ".join(
+            (" / ".join(c["providers"]) + ": " if c["providers"] else "") + c["reason"] for c in plan.conflicts
+        )
+        raise SetupError(f"the plan has conflicts, nothing was changed: {reasons}")
+    if plan.nothing_to_add:
+        return PreparedSetup(None, None, b"")
+
+    path = ctx.root / "pyproject.toml"
+    if (plan.sections or plan.install_argv) and path.is_symlink():
+        raise SetupError("pyproject.toml is a symlink; refusing to rewrite it, nothing was changed.")
+    _check_plan_files(ctx, plan)
+    install = None
+    if plan.install_argv and require_installer:
+        install = _resolve_installer(ctx, plan.install_argv)
+        if install is None:
+            where = (
+                "the project's virtual environment" if ctx.env_manager == "pip" else "the virtual environment or PATH"
+            )
+            raise SetupError(f"cannot find `{plan.install_argv[0]}` in {where}, nothing was changed.")
+
+    old_bytes: bytes | None = None
+    new_bytes = b""
+    if plan.sections:
+        try:
+            old_bytes = path.read_bytes() if path.exists() else None
+            old_text = (old_bytes or b"").decode("utf-8")
+            old = loads_toml(old_text)
+        except (OSError, UnicodeDecodeError, TOMLDecodeError) as error:
+            raise SetupError(f"cannot read pyproject.toml, nothing was changed: {error}") from error
+        new_text, problem = _appended_text(old_text, old, plan.sections)
+        if problem:
+            raise SetupError(f"{problem}; nothing was changed.")
+        new_bytes = new_text.encode("utf-8")
+    return PreparedSetup(install, old_bytes, new_bytes)
+
+
+def _rollback_sections(path: Path, prepared: PreparedSetup, plan: SetupPlan) -> str:
+    """Undo only our append when the complete post-write file is still present."""
+    problem = None
+    try:
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != prepared.new_bytes:
+            problem = "pyproject.toml changed after the append"
+        elif prepared.old_bytes is None:
+            path.unlink()
+        else:
+            problem = write_atomic(path, prepared.new_bytes, prepared.old_bytes)
+    except OSError as error:
+        problem = str(error)
+    if problem:
+        tables = ", ".join(f"[{s.table}]" for s in plan.sections)
+        return (
+            f"Could not safely roll back the appended sections ({problem}). "
+            f"Review pyproject.toml and remove the additions ({tables}) if appropriate."
+        )
+    return "Rolled back the appended sections in pyproject.toml."
+
+
+def _installer_failed(ctx: RepositoryContext, plan: SetupPlan, prepared: PreparedSetup, reason: str) -> int:
+    recovery = _rollback_sections(ctx.root / "pyproject.toml", prepared, plan) if plan.sections else ""
+    changed = [name for name in ("pyproject.toml", *ENV_FILES) if _sha256(ctx, name) != plan.files.get(name)]
+    review = ", ".join(changed) if changed else "dependency files"
+    return _refuse(
+        f"`{' '.join(plan.install_argv or [])}` failed ({reason}). "
+        f"{recovery + ' ' if recovery else ''}"
+        f"Review {review} and your virtual environment for partial installer changes before retrying."
+    )
+
+
 def apply_plan(
     ctx: RepositoryContext,
     config: Config,
@@ -326,39 +443,13 @@ def apply_plan(
 
     Every check runs before the first write. 0 done, 1 declined, 2 refused or the installer failed.
     """
-    if plan.conflicts:
-        reasons = "; ".join(
-            (" / ".join(c["providers"]) + ": " if c["providers"] else "") + c["reason"] for c in plan.conflicts
-        )
-        return _refuse(f"the plan has conflicts, nothing was changed: {reasons}")
+    try:
+        prepared = prepare_plan(ctx, plan)
+    except SetupError as error:
+        return _refuse(str(error))
     if plan.nothing_to_add:
         print(render(plan) if plan.manual else "Nothing left to add.")
         return 0
-    install = None
-    if plan.install_argv:
-        install = _resolve_installer(ctx, plan.install_argv)
-        if install is None:
-            where = (
-                "the project's virtual environment" if ctx.env_manager == "pip" else "the virtual environment or PATH"
-            )
-            return _refuse(f"cannot find `{plan.install_argv[0]}` in {where}, nothing was changed.")
-
-    path = ctx.root / "pyproject.toml"
-    old_bytes: bytes | None = None
-    new_bytes = b""
-    if plan.sections:
-        if path.is_symlink():
-            return _refuse("pyproject.toml is a symlink; refusing to rewrite it, nothing was changed.")
-        try:
-            old_bytes = path.read_bytes() if path.exists() else None
-            old_text = (old_bytes or b"").decode("utf-8")
-            old = loads_toml(old_text)
-        except (OSError, UnicodeDecodeError, TOMLDecodeError) as error:
-            return _refuse(f"cannot read pyproject.toml, nothing was changed: {error}")
-        new_text, problem = _appended_text(old_text, old, plan.sections)
-        if problem:
-            return _refuse(f"{problem}; nothing was changed.")
-        new_bytes = new_text.encode("utf-8")
 
     print(render(plan))
     if not yes:
@@ -374,20 +465,28 @@ def apply_plan(
         if answer.strip().lower() not in ("y", "yes"):
             return 1
 
+    path = ctx.root / "pyproject.toml"
+    try:
+        _check_plan_files(ctx, plan)
+    except SetupError as error:
+        return _refuse(str(error))
+    if (plan.sections or prepared.install) and path.is_symlink():
+        return _refuse("pyproject.toml is a symlink; refusing to rewrite it, nothing was changed.")
     if plan.sections:
-        problem = write_atomic(path, old_bytes, new_bytes)
+        problem = write_atomic(path, prepared.old_bytes, prepared.new_bytes)
         if problem:
             return _refuse(problem)
         print("Added to pyproject.toml: " + ", ".join(f"[{s.table}]" for s in plan.sections))
-    if install is not None:
-        result = run_command(install, ctx.root, float(config.timeout_seconds))
+    if prepared.install is not None:
+        try:
+            result = run_command(prepared.install, ctx.root, float(config.timeout_seconds))
+        except KeyboardInterrupt:
+            print()
+            return _installer_failed(ctx, plan, prepared, "interrupted")
         if result.spawn_error or result.timed_out or result.exit_code != 0:
             reason = result.spawn_error or ("timed out" if result.timed_out else f"exit code {result.exit_code}")
             print(result.output, file=sys.stderr)
-            return _refuse(
-                f"`{' '.join(plan.install_argv or [])}` failed ({reason}). "
-                + ("The sections were already added to pyproject.toml." if plan.sections else "")
-            )
+            return _installer_failed(ctx, plan, prepared, reason)
         print(f"Installed: {', '.join(plan.packages)}")
     elif plan.install_manual:
         print(f"Manual step: {plan.install_manual}")

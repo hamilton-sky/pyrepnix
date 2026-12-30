@@ -1,0 +1,34 @@
+"""Turn each tool's output into pyrepnix findings."""
+
+from pyrepnix.providers.normalizers.ci import ZIZMOR_SEVERITY as ZIZMOR_SEVERITY
+from pyrepnix.providers.normalizers.ci import actionlint as actionlint
+from pyrepnix.providers.normalizers.ci import zizmor as zizmor
+from pyrepnix.providers.normalizers.common import PATH_LINE as PATH_LINE
+from pyrepnix.providers.normalizers.common import generic_failure as generic_failure
+from pyrepnix.providers.normalizers.quality import CODESPELL as CODESPELL
+from pyrepnix.providers.normalizers.quality import FLAKE8 as FLAKE8
+from pyrepnix.providers.normalizers.quality import IMPORT_LINTER as IMPORT_LINTER
+from pyrepnix.providers.normalizers.quality import MYPY as MYPY
+from pyrepnix.providers.normalizers.quality import PYLINT_SEVERITY as PYLINT_SEVERITY
+from pyrepnix.providers.normalizers.quality import VULTURE as VULTURE
+from pyrepnix.providers.normalizers.quality import codespell as codespell
+from pyrepnix.providers.normalizers.quality import deptry as deptry
+from pyrepnix.providers.normalizers.quality import flake8 as flake8
+from pyrepnix.providers.normalizers.quality import import_linter as import_linter
+from pyrepnix.providers.normalizers.quality import mypy as mypy
+from pyrepnix.providers.normalizers.quality import pylint as pylint
+from pyrepnix.providers.normalizers.quality import pyright as pyright
+from pyrepnix.providers.normalizers.quality import reformat_lines as reformat_lines
+from pyrepnix.providers.normalizers.quality import ruff_check as ruff_check
+from pyrepnix.providers.normalizers.quality import vulture as vulture
+from pyrepnix.providers.normalizers.security import BANDIT_SEVERITY as BANDIT_SEVERITY
+from pyrepnix.providers.normalizers.security import SEMGREP_SEVERITY as SEMGREP_SEVERITY
+from pyrepnix.providers.normalizers.security import bandit as bandit
+from pyrepnix.providers.normalizers.security import gitleaks as gitleaks
+from pyrepnix.providers.normalizers.security import osv_scanner as osv_scanner
+from pyrepnix.providers.normalizers.security import pip_audit as pip_audit
+from pyrepnix.providers.normalizers.security import semgrep as semgrep
+from pyrepnix.providers.normalizers.testing import PYTEST_FAIL as PYTEST_FAIL
+from pyrepnix.providers.normalizers.testing import UNITTEST_HEADER as UNITTEST_HEADER
+from pyrepnix.providers.normalizers.testing import pytest as pytest
+from pyrepnix.providers.normalizers.testing import unittest as unittest

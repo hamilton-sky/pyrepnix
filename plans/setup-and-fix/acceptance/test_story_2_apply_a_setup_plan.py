@@ -134,16 +134,15 @@ def test_the_installer_in_the_virtual_environment_wins_over_path(cli, repo, tmp_
 
 
 # - [ ] A failing install exits 2 and shows its output.
-def test_a_failing_install_exits_2_shows_its_output_and_keeps_the_appended_sections(cli, repo):
+def test_a_failing_install_exits_2_shows_its_output_and_rolls_back_the_appended_sections(cli, repo):
     repo.tool("uv", default=(3, "resolver said no\n", "network is down\n", 0))
     old = repo.read("pyproject.toml")
     result = cli(repo.root, "setup", "--yes")
     assert result.code == 2
     assert "resolver said no" in result.text
     assert "network is down" in result.text
-    new = repo.read("pyproject.toml")
-    assert new.startswith(old)
-    assert MARKER in new.decode()
+    assert repo.read("pyproject.toml") == old
+    assert "Rolled back" in result.text
 
 
 # - [ ] A plan with conflicts, an installer that cannot be found, or an append that would not parse as TOML or would

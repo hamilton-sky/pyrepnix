@@ -38,6 +38,7 @@ class RunInput:
     scope: str | None = None
     paths: list[str] | None = None
     """Changed files for a file-level provider under `check --changed`; None runs the usual command."""
+    require_property: bool = False
 
     @property
     def cwd(self) -> Path:
@@ -92,6 +93,9 @@ class Provider:
     """Makes the provider apply whatever `applies` says, when pyrepnix's configuration asks for it."""
     file_types: tuple[str, ...] | None = None
     """None: whole-program. Suffixes of the files the provider can take one by one; `("*",)` is any file."""
+
+    requires: Provider | None = None
+    """A host runner that must be active for this provider to execute."""
 
     @property
     def categories(self) -> tuple[str, ...]:
@@ -174,15 +178,10 @@ def detect(provider: Provider, ctx: RepositoryContext, config: Config) -> Detect
     replaced = bool(config.test_command) and provider.id in REPLACED_BY_TEST_COMMAND
     disabled = provider.id in config.disabled_providers or replaced
     applies = provider_applies(provider, ctx, config)
-    active = (
-        installed
-        and not disabled
-        and provider.run is not None
-        and (configured or used or provider.zero_config)
-        and applies
-    )
-    if provider.run is None and installed and (configured or used or provider.zero_config) and applies:
-        active = not disabled
+    active = installed and not disabled and (configured or used or provider.zero_config) and applies
+    if active and provider.requires is not None and not detect(provider.requires, ctx, config).active:
+        active = False
+        evidence.append(f"requires an active {provider.requires.id} provider to execute {provider.name}")
     if replaced:
         evidence.append("replaced by [tool.pyrepnix.tests] command")
     elif disabled:
