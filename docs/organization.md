@@ -1,6 +1,6 @@
 # Organization policy
 
-Share a local TOML file with repositories that participate in the same quality program.
+Share a local TOML file or an [immutable registry reference](registry.md) with repositories that participate in the same quality program.
 
 ```toml
 [policy]

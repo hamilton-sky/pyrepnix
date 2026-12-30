@@ -2,71 +2,40 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import Any
 
 from pyrepnix.audit import run_audit, scope_report
+from pyrepnix.config.policy_document import LIMITS, parse_policy
 from pyrepnix.config.settings import Config, ConfigError, load_config
 from pyrepnix.core.categories import CATEGORY_IDS
 from pyrepnix.core.models import SEVERITY_ORDER
 from pyrepnix.providers.base import detect
 from pyrepnix.providers.catalog import PROVIDERS_BY_ID
 from pyrepnix.repository.detect import RepositoryContext, detect_repository
-from pyrepnix.repository.toml import TOMLDecodeError, loads_toml
-
-LIMITS = {
-    "min-lines": ("coverage_min", 0, 100),
-    "min-branches": ("coverage_branches", 0, 100),
-    "min-changed-lines": ("coverage_changed_lines", 0, 100),
-    "max-complexity": ("max_complexity", 1, 1e12),
-    "max-wheel-size-mb": ("max_wheel_size_mb", 0, 1e12),
-}
 
 
-def _read_policy(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
-    try:
-        content = path.read_bytes()
-        data = loads_toml(content.decode("utf-8"))
-    except (OSError, UnicodeError, TOMLDecodeError) as error:
-        raise ConfigError(f"Organization policy could not be read: {error}") from error
-    if set(data) != {"policy"} or not isinstance(data["policy"], dict):
-        raise ConfigError("Organization policy requires a single [policy] table.")
-    rules = data["policy"]
-    unknown = set(rules) - {"name", "version", "required-categories", "severity-threshold", *LIMITS}
-    if unknown:
-        raise ConfigError(f"Unknown organization policy keys: {', '.join(sorted(unknown))}.")
-    for key in ("name", "version"):
-        if not isinstance(rules.get(key), str) or not rules[key].strip():
-            raise ConfigError(f"policy.{key} must be a nonempty string.")
-    required = rules.get("required-categories", [])
-    if (
-        not isinstance(required, list)
-        or any(not isinstance(category, str) or category not in CATEGORY_IDS for category in required)
-        or len(set(required)) != len(required)
-    ):
-        raise ConfigError("policy.required-categories must contain unique known categories.")
-    threshold = rules.get("severity-threshold")
-    if "severity-threshold" in rules and (not isinstance(threshold, str) or threshold not in SEVERITY_ORDER):
-        raise ConfigError("policy.severity-threshold must be info, warning, or error.")
-    for key, (_, low, high) in LIMITS.items():
-        if key not in rules:
-            continue
-        value = rules[key]
-        if (
-            type(value) not in (int, float)
-            or not low <= value <= high
-            or (key == "max-complexity" and type(value) is not int)
-            or (key == "max-wheel-size-mb" and value == 0)
-        ):
-            raise ConfigError(f"Invalid numeric organization policy limit: {key}.")
-    metadata = {
-        "name": rules["name"],
-        "version": rules["version"],
-        "path": str(path.resolve()),
-        "sha256": hashlib.sha256(content).hexdigest(),
-    }
-    return rules, metadata
+def _read_policy(path: Path | str) -> tuple[dict[str, Any], dict[str, Any]]:
+    identity: tuple[str, str] | None = None
+    digest: str | None = None
+    if isinstance(path, str) and path.startswith("@") and ("#" in path or not path.lower().endswith(".toml")):
+        from pyrepnix.config.registry import _digest, _local_bytes, resolve
+
+        name_version, separator, pinned = path[1:].partition("#")
+        name, slash, version = name_version.partition("/")
+        if not separator or not slash:
+            raise ConfigError("Registry policy reference requires @name/version#sha256.")
+        digest = _digest(pinned)
+        identity = name, version
+        path = resolve(name, version, digest)
+        content = _local_bytes(path)
+    else:
+        path = Path(path)
+        try:
+            content = path.read_bytes()
+        except OSError as error:
+            raise ConfigError(f"Organization policy could not be read: {error}") from error
+    return parse_policy(path, content, identity=identity, digest=digest)
 
 
 def _merge(
@@ -161,12 +130,12 @@ def _merge(
     return {**metadata, "violations": violations, "drift": drift, "effective": effective}
 
 
-def apply_policy(config: Config, path: Path, *, ctx: RepositoryContext | None = None) -> dict[str, Any]:
+def apply_policy(config: Config, path: Path | str, *, ctx: RepositoryContext | None = None) -> dict[str, Any]:
     """Apply stricter requirements to the effective config; return policy provenance and drift."""
     return _merge(config, *_read_policy(path), ctx)
 
 
-def policy_report(path: Path, roots: list[Path]) -> dict[str, Any]:
+def policy_report(path: Path | str, roots: list[Path]) -> dict[str, Any]:
     """Inventory configuration against one policy without running repository checks."""
     rules, metadata = _read_policy(path)
     repositories = []

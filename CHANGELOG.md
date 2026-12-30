@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 (2026-12-30)
+
+- Publish immutable organization policy versions to a central shared directory and distribute them via a shared folder or static HTTPS hosting.
+- Synchronize explicit versions with a trusted SHA256 and validate identity before installation. Audit, explain, check and fleet comparisons revalidate the local pin without an implicit download.
+- List observed local versions and roll back by selecting a previous trusted reference.
+
 ## 1.3.0 (2026-12-30)
 
 - Export a VS Code process task and problem matcher with `pyrepnix editor vscode`. Use `check --format editor` for one-line diagnostics with locations, severity and messages.

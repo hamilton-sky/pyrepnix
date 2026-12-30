@@ -58,9 +58,20 @@ Run pyrepnix COMMAND --help for more examples.""",
     sub = parser.add_subparsers(dest="command", required=True, title="commands", metavar="command")
 
     policy = sub.add_parser("policy", parents=[common], help="compare repositories with a shared local policy")
-    policy.add_argument("file", type=Path)
+    policy.add_argument("file", help="local TOML file or @name/version#sha256 reference")
     policy.add_argument("repositories", type=Path, nargs="+", metavar="PATH")
     policy.add_argument("--format", choices=("text", "json"), default="text")
+    registry = sub.add_parser("registry", parents=[common], help="publish and synchronize immutable policies")
+    actions = registry.add_subparsers(dest="registry_action", required=True)
+    publish = actions.add_parser("publish", help="publish a new policy version to a directory")
+    publish.add_argument("file", type=Path)
+    publish.add_argument("--to", type=Path, required=True, metavar="DIRECTORY")
+    acquire = actions.add_parser("sync", help="install one digest-pinned policy")
+    acquire.add_argument("name")
+    acquire.add_argument("version")
+    acquire.add_argument("--from", dest="source", required=True, help="registry directory or HTTPS URL")
+    acquire.add_argument("--sha256", required=True)
+    actions.add_parser("list", help="list locally synchronized policies as JSON")
     graph = sub.add_parser("graph", parents=[common], help="show local workspace dependencies")
     graph.add_argument("--format", choices=("text", "json"), default="text")
     explain = sub.add_parser("explain", parents=[common], help="explain coverage and recommendations for a category")
@@ -199,7 +210,7 @@ Run pyrepnix categories to find provider IDs. Setup asks before changing files."
     schema.add_argument("name", nargs="?", help="schema name, e.g. check or audit")
     categories = sub.add_parser("categories", parents=[common], help="list category names and provider IDs")
     for command in (audit, check, explain):
-        command.add_argument("--policy", type=Path, help="apply a shared local TOML policy")
+        command.add_argument("--policy", help="apply a local TOML policy or @name/version#sha256 reference")
     for command in (categories, audit, check, explain):
         command.add_argument(
             "--plugin",
@@ -243,6 +254,36 @@ def main(argv: list[str] | None = None) -> int:
         from pyrepnix.reporting.editor import vscode_tasks
 
         print(json.dumps(vscode_tasks(), indent=2))
+        return 0
+    if args.command == "registry":
+        from pyrepnix.config import registry
+
+        try:
+            if args.registry_action == "publish":
+                policies = [registry.publish(args.to, args.file)]
+            elif args.registry_action == "sync":
+                installed = registry.sync(args.source, args.name, args.version, args.sha256)
+                policies = [
+                    {
+                        "name": args.name,
+                        "version": args.version,
+                        "sha256": args.sha256.lower(),
+                        "path": str(installed),
+                    }
+                ]
+            else:
+                policies = registry.list_installed()
+                for policy in policies:
+                    policy["observedSha256"] = policy.pop("sha256")
+            if args.registry_action == "list":
+                print(json.dumps(policies, indent=2))
+            else:
+                policy = policies[0]
+                policy["reference"] = f"@{policy['name']}/{policy['version']}#{policy['sha256']}"
+                print(json.dumps(policy, indent=2))
+        except (ConfigError, OSError, ValueError) as error:
+            print_diagnostic(f"pyrepnix: registry: {error}", file=sys.stderr)
+            return EXIT_ERROR
         return 0
     if args.command == "schema":
         from pyrepnix.schemas import get_schema, list_schemas
